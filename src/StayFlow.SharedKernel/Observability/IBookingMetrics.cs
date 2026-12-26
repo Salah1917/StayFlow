@@ -17,3 +17,15 @@ public sealed class NullBookingMetrics : IBookingMetrics
     {
     }
 }
+
+public interface IEscrowMetrics
+{
+    void SetEscrowReleaseLagSeconds(double lagSeconds);
+}
+
+public sealed class NullEscrowMetrics : IEscrowMetrics
+{
+    public void SetEscrowReleaseLagSeconds(double lagSeconds)
+    {
+    }
+}
