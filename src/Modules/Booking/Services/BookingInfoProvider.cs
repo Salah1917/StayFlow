@@ -1,4 +1,6 @@
+using Microsoft.EntityFrameworkCore;
 using StayFlow.Modules.Booking.Data;
+using StayFlow.Modules.Booking.Domain;
 using StayFlow.SharedKernel.Listings;
 using StayFlow.SharedKernel.Time;
 
@@ -6,6 +8,7 @@ namespace StayFlow.Modules.Booking.Services;
 
 public sealed class BookingInfoProvider(
     IBookingCalendarRepository repository,
+    BookingDbContext db,
     IClock clock) : IListingBookingInfoProvider
 {
     public async Task<ListingPricingSnapshot?> GetPricingAsync(
@@ -41,10 +44,24 @@ public sealed class BookingInfoProvider(
                 settings.InstantBook);
     }
 
-    public Task<bool> HasFutureBookingsAsync(Guid listingId, CancellationToken cancellationToken = default)
+    public async Task<bool> HasFutureBookingsAsync(Guid listingId, CancellationToken cancellationToken = default)
     {
         var today = DateOnly.FromDateTime(clock.UtcNow.UtcDateTime);
-        return repository.HasActiveFutureBookingsAsync(listingId, today, cancellationToken);
+        var hasBookingRows = await db.Bookings.AnyAsync(
+            b => b.ListingId == listingId
+                && (b.Status == BookingStatus.Confirmed
+                    || b.Status == BookingStatus.PendingPayment
+                    || b.Status == BookingStatus.Requested
+                    || b.Status == BookingStatus.InStay)
+                && b.CheckOut > today,
+            cancellationToken);
+
+        if (hasBookingRows)
+        {
+            return true;
+        }
+
+        return await repository.HasActiveFutureBookingsAsync(listingId, today, cancellationToken);
     }
 }
 
