@@ -1,8 +1,8 @@
 # StayFlow — Living Project Overview
 
-> **Last Updated:** Phase 6 (Discovery & Engagement: Search, Reviews, Messaging, Analytics — All 11 Modules Complete)  
+> **Last Updated:** Phase 7 (Complete — `StayFlow.Seeder`, Cross-Cutting Serilog Logging Pass, Full `docs/` + Mermaid Suite, and `README.md`)  
 > **Architecture:** ASP.NET Core 10 Modular Monolith (`net10.0`)  
-> **Branch:** `feat/discovery-engagement`
+> **Branch:** `feat/seeder-logging-docs`
 
 ---
 
@@ -36,8 +36,9 @@
 | Email & Payments | MailKit (`MailKit` SMTP), Stripe-compatible `IPaymentGateway` / HMAC-SHA256 webhook verifier / `IRefundProcessor` / `IPayoutProvider` seams |
 | Background Jobs | Hangfire (`Hangfire.AspNetCore`, `Hangfire.PostgreSql`, `Hangfire.SqlServer`, `Hangfire.InMemory` in `Testing`) |
 | Messaging / CQRS | MediatR 12.4.1 + FluentValidation 12.2.0 |
-| Observability | Serilog, OpenTelemetry (ASP.NET Core, HttpClient, EF Core, Npgsql, SqlClient, Redis, Hangfire, OTLP exporter), `prometheus-net` (`/metrics`) |
-| API Docs | Swashbuckle / Swagger UI (Development) |
+| Observability | Serilog (`UseSerilogRequestLogging` + structured named properties across all modules/jobs), OpenTelemetry (ASP.NET Core, HttpClient, EF Core, Npgsql, SqlClient, Redis, Hangfire, OTLP exporter), `prometheus-net` (`/metrics`) |
+| Seeding | `tools/StayFlow.Seeder` (`Bogus`, PostgreSQL binary `COPY` + `SqlBulkCopy`) |
+| API Docs & Architecture Docs | Swashbuckle / Swagger UI (Development), `README.md`, `docs/` (`SRS.md`, `architecture.md`, `database-schemas.md`, `search-benchmarks.md`, Mermaid diagrams) |
 | Testing | xUnit, NSubstitute, NetArchTest.Rules, `Microsoft.AspNetCore.Mvc.Testing`, Testcontainers (`postgis/postgis:16-3.4`) |
 
 ---
@@ -50,6 +51,21 @@ StayFlow.sln
 ├── Directory.Packages.props
 ├── global.json
 ├── xunit.runner.json
+├── README.md                         # Recruiter-ready overview, architecture, guarantees, quickstart
+├── project_overview.md               # Living project overview
+├── docs/                             # Full SRS, architecture, schemas, PostGIS benchmarks & Mermaid diagrams
+│   ├── README.md
+│   ├── SRS.md
+│   ├── architecture.md
+│   ├── database-schemas.md
+│   ├── search-benchmarks.md
+│   └── diagrams/
+│       ├── 01-architecture-and-topology.md
+│       ├── 02-er-and-schemas.md
+│       ├── 03-state-machines.md
+│       └── 04-sequence-and-activity-diagrams.md
+├── tools/
+│   └── StayFlow.Seeder/              # Bogus + binary COPY / SqlBulkCopy (--demo & --listings 100000)
 ├── src/
 │   ├── StayFlow.SharedKernel/        # Domain primitives, Money, Outbox, Idempotency contracts, Events, Cross-module seams
 │   ├── StayFlow.Api/                 # ASP.NET Core host, InfraDbContext, IdempotencyMiddleware, OTel, Hangfire, SignalR hub, adapters
@@ -66,14 +82,14 @@ StayFlow.sln
 │       ├── Messaging/                # messaging schema (SQL Server + SignalR + Redis)
 │       └── Analytics/                # analytics schema (SQL Server)
 └── tests/
-    ├── StayFlow.ArchitectureTests/   # NetArchTest module isolation & public API seam rules (all 11 modules)
-    ├── StayFlow.UnitTests/           # 277 unit tests across SharedKernel, Api, and all 11 modules
+    ├── StayFlow.ArchitectureTests/   # 5 NetArchTest rules (all 11 modules)
+    ├── StayFlow.UnitTests/           # 280 unit tests across SharedKernel, Api, Seeder, and all 11 modules
     └── StayFlow.IntegrationTests/    # PostGIS (postgis/postgis:16-3.4) Testcontainers, 50-way concurrency, payments & search tests
 ```
 
 ---
 
-## 4. Implemented Modules & Components (All 11 Modules Complete)
+## 4. Implemented Modules & Components (Phases 1–7 Complete)
 
 ### Foundation (`StayFlow.SharedKernel` & `StayFlow.Api` — Phase 1)
 - `Entity<TId>`, `AggregateRoot<TId>`, `ValueObject`, `Money`, `Result`/`Error`, `Guard`, `PagedResult<T>`, `CorrelationIdMiddleware`, `ValidationBehavior<,>`, Transactional Outbox (`OutboxMessage`, `OutboxProcessor` with dead-letter & admin replay), `[RequiresIdempotency]` + `IdempotencyMiddleware`, OpenTelemetry, Serilog, `/metrics` (`PrometheusBookingMetrics`, `PrometheusEscrowMetrics`, `PrometheusSearchMetrics`, `PrometheusSignalRMetrics`), `/health`, `/ready`, Hangfire, and cross-module adapters (`UsersEmailProviderAdapter`, `MediaListingPhotosProvider`, `UsersHostSummaryProvider`, `SignalRNotificationPusherAdapter`).
@@ -90,26 +106,21 @@ StayFlow.sln
 - **Payments (`payments`):** `Payment` (`row_version`), append-only zero-sum `EscrowLedgerEntry` (`(payment_id, entry_type, source_event_id)` unique index), `PaymentStateMachine`, `POST /api/payments/checkout`, `POST /api/payments/webhook` (HMAC-SHA256 + `event_id` dedupe + outbox), `PaymentsLifecycleJobs` (escrow release + weekly payouts), host earnings/transactions/payouts, and disputes (`POST /api/bookings/{id}/report-issue`, `GET /api/admin/disputes`, `POST /api/admin/disputes/{id}/resolve`).
 
 ### Discovery & Engagement (Phase 6)
-- **Search (`search`, PostgreSQL + PostGIS):**
-  - `ListingIndexEntry` (`search.listing_index`) with GIST on `location`, GIN on `amenity_ids`, B-tree on `base_price` and `avg_rating`, plus seeded `places` table (`IGeocodingService` + 24h cache).
-  - Synced via MediatR handlers (`ListingPublished`, `ListingUpdated`, `ListingUnpublished`, `ReviewPublished`, `ListingPricingUpdated`, `ListingBookingSettingsUpdated`) + `POST /api/admin/search/reindex`.
-  - `GET /api/search/listings` (radius `ST_DWithin` OR viewport `ST_MakeEnvelope`, excludes overlapping dates via `IBookingAvailabilitySeam`, keyset cursor pagination, approximate coordinates, `total_price` computed for page only, records `search_query_duration_seconds`).
-  - `GET /api/search/map-pins` (capped at 500 with zoom grid clustering) and `GET /api/places/suggest?q=`.
-- **Reviews (`reviews`, SQL Server):**
-  - Double-blind `Review` (`submitted` until both guest & host submit or 14 days elapse), `ListingRatingAggregate` (incremental + recompute on moderation), `ReviewReport`, daily Hangfire job `reviews-publish-expired` (`02:00 UTC`), `ReviewsListingRatingsProvider : IListingRatingsProvider`.
-  - Endpoints: `POST /api/bookings/{id}/reviews`, `GET /api/listings/{id}/reviews`, `GET /api/hosts/{id}/reviews`, `POST /api/reviews/{id}/response`, `POST /api/reviews/{id}/report`, `PUT /api/admin/reviews/{id}/status`.
-- **Messaging (`messaging`, SQL Server + SignalR + Redis backplane):**
-  - `Conversation` (unique `(guest_id, host_id, listing_id)`) & `ChatMessage` (idempotent on `(conversation_id, client_message_id)`), `ContactInfoMasker` (pre-booking email/phone masking via `IMessagingBookingSeam`), `MessagingRateLimiter` (20 msgs / 10s), `ChatHub` (`/hubs/chat`, `access_token` query auth, `user:{id}` groups, tracks `signalr_active_connections`), `MessagingHostResponseStatsProvider`, `MessagingThreadResolver`, and `SignalRNotificationPusherAdapter` (`NotificationReceived`).
-  - REST endpoints: `POST/GET /api/conversations`, `GET /api/conversations/{id}/messages?before=&after=&limit=`.
-- **Analytics (`analytics`, SQL Server):**
-  - Event-driven read models (`DailyBookingMetric`, `ListingAnalyticsMetric`, `BookingProjectionRecord`) updated idempotently from `ListingPublished`, `ListingUnpublished`, `BookingConfirmed`, `BookingCancelled`, `BookingCompleted`, `EscrowReleased` with 5-minute `IAnalyticsCache`.
-  - Endpoints: `GET /api/host/analytics/overview`, `GET /api/host/listings/{id}/analytics` (`403` non-owner), `GET /api/admin/analytics` (`403` non-admin).
+- **Search (`search`, PostgreSQL + PostGIS):** `search.listing_index` (GIST, GIN, B-tree) + `places`, MediatR sync handlers + `POST /api/admin/search/reindex`, `GET /api/search/listings` (radius `ST_DWithin` / viewport `ST_MakeEnvelope`, keyset cursor pagination, availability exclusion, page-only pricing, `search_query_duration_seconds`), `GET /api/search/map-pins`, `GET /api/places/suggest`.
+- **Reviews (`reviews`, SQL Server):** Double-blind `Review` (`submitted` until both submit or 14d Hangfire job `reviews-publish-expired`), incremental `ListingRatingAggregate`, `ReviewReport`, moderation, `ReviewsListingRatingsProvider`.
+- **Messaging (`messaging`, SQL Server + SignalR + Redis):** `Conversation` & `ChatMessage`, `ContactInfoMasker`, `MessagingRateLimiter` (20 msgs/10s), `ChatHub` (`/hubs/chat`), `MessagingHostResponseStatsProvider`, `MessagingThreadResolver`, `SignalRNotificationPusherAdapter`.
+- **Analytics (`analytics`, SQL Server):** Event-driven read models (`DailyBookingMetric`, `ListingAnalyticsMetric`, `BookingProjectionRecord`) with 5m cache, `GET /api/host/analytics/overview`, `GET /api/host/listings/{id}/analytics`, `GET /api/admin/analytics`.
+
+### Final Polish (Phase 7)
+- **Seeder (`tools/StayFlow.Seeder`):** Bogus deterministic data generator + PostgreSQL binary `COPY` + `SqlBulkCopy` supporting `--demo` (5 hosts, 20 listings) and `--listings 100000` (100k listings across 16 cities, 500k strictly non-overlapping calendar entries, reviews, photos) + `--dry-run` + unit tests (`SeederTests`).
+- **Cross-Cutting Logging Pass:** Added `UseSerilogRequestLogging` (`UserId` + `CorrelationId`), Outbox batch summary logs, Hangfire job start/completion/count/failure logs (`BookingLifecycleJobs`, `PaymentsLifecycleJobs`, `ReviewsLifecycleJobs`), `ChatHub` connection/disconnect/error logs, and structured named-property logs across all 11 modules with zero PII/secrets.
+- **Full Documentation Suite:** Added root `README.md`, `docs/README.md`, `docs/SRS.md`, `docs/architecture.md`, `docs/database-schemas.md`, `docs/search-benchmarks.md`, and 4 Mermaid diagram suites under `docs/diagrams/`.
 
 ---
 
 ## 5. Module Status Summary
 
-| Module | Database | Status |
+| Module / Phase | Database | Status |
 |---|---|---|
 | Foundation (`SharedKernel`, `Api`, Test Suites) | PostgreSQL (`infra`) + Dual-DB Ready | **Completed (Phase 1)** |
 | `Auth`, `Users`, `Media`, `Notifications` | SQL Server + MinIO + MailKit/Hangfire | **Completed (Phase 2)** |
@@ -117,4 +128,4 @@ StayFlow.sln
 | `Booking` | PostgreSQL (`booking` + `btree_gist`) | **Completed (Phases 3 & 4)** |
 | `Payments` | SQL Server (`payments`) | **Completed (Phase 5)** |
 | `Search`, `Reviews`, `Messaging`, `Analytics` | PostGIS (`search`) + SQL Server + SignalR/Redis | **Completed (Phase 6)** |
-| Seeder, Final Logging Pass & SRS Docs | `tools/StayFlow.Seeder` + `docs/` | Deferred (Phase 7) |
+| `StayFlow.Seeder`, Logging Pass & Full `docs/` Suite | Bogus + Binary `COPY` + Mermaid + SRS | **Completed (Phase 7)** |

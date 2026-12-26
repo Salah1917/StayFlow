@@ -118,7 +118,7 @@ public sealed class SearchModuleTests
         ratings.GetRatingSummaryAsync(listingId, Arg.Any<CancellationToken>())
             .Returns(new ListingRatingSummary(4.85m, 6, 4.9m, 4.8m, 5.0m, 4.9m, 4.8m, 4.7m));
 
-        var handler = new SearchIndexSyncHandlers(db, manager, source, ratings);
+        var handler = new SearchIndexSyncHandlers(db, manager, source, ratings, NullLogger<SearchIndexSyncHandlers>.Instance);
         await handler.Handle(new ListingPublished(listingId, Guid.NewGuid(), "Nile Flat", "nile-flat", BaseNow), CancellationToken.None);
 
         var entry = await db.ListingIndex.FindAsync(listingId);

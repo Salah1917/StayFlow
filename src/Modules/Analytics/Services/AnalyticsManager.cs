@@ -98,6 +98,13 @@ public sealed class AnalyticsManager(
             trend);
 
         cache.Set(cacheKey, response, CacheTtl);
+        logger.LogInformation(
+            "Computed host analytics overview for host {HostId} ({From}..{To}, bookings={BookingsCount}, revenue={Revenue})",
+            hostId,
+            rangeFrom,
+            rangeTo,
+            bookingsCount,
+            netRevenue);
         return Result<HostAnalyticsOverviewResponse>.Success(response);
     }
 
@@ -226,6 +233,11 @@ public sealed class AnalyticsManager(
             topCities);
 
         cache.Set(AdminAnalyticsCacheKey, response, CacheTtl);
+        logger.LogInformation(
+            "Computed admin platform analytics (gmv={Gmv}, active_listings={ActiveListings}, total_bookings={TotalBookings})",
+            gmv,
+            activeListings,
+            totalBookings);
         return Result<AdminPlatformAnalyticsResponse>.Success(response);
     }
 

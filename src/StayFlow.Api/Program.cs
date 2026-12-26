@@ -374,6 +374,30 @@ var app = builder.Build();
 
 app.UseExceptionHandler();
 app.UseMiddleware<CorrelationIdMiddleware>();
+app.UseSerilogRequestLogging(options =>
+{
+    options.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0000} ms (user={UserId})";
+    options.GetLevel = (httpContext, elapsed, ex) =>
+    {
+        if (ex is not null || httpContext.Response.StatusCode >= 500)
+        {
+            return LogEventLevel.Error;
+        }
+        if (httpContext.Request.Path.StartsWithSegments("/health") || httpContext.Request.Path.StartsWithSegments("/ready"))
+        {
+            return LogEventLevel.Verbose;
+        }
+        return LogEventLevel.Information;
+    };
+    options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
+    {
+        var userId = httpContext.User.FindFirst("user_id")?.Value
+            ?? httpContext.User.FindFirst("sub")?.Value
+            ?? "anonymous";
+        diagnosticContext.Set("UserId", userId);
+        diagnosticContext.Set("CorrelationId", httpContext.Response.Headers["X-Request-Id"].FirstOrDefault() ?? "none");
+    };
+});
 app.UseStatusCodePages();
 app.UseAuthentication();
 app.UseAuthorization();

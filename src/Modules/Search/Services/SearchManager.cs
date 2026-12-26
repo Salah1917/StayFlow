@@ -109,13 +109,26 @@ public sealed class SearchManager(
                 nextCursor = EncodeCursor(parsed.Sort, pageItems[^1]);
             }
 
+            sw.Stop();
+            metrics.RecordSearchDuration(sw.Elapsed.TotalSeconds);
+            logger.LogInformation(
+                "Executed listing search (returned={ReturnedCount}, total_estimate={TotalEstimate}, sort={Sort}, has_dates={HasDates}, elapsed_ms={ElapsedMs})",
+                items.Length,
+                totalEstimate,
+                parsed.Sort,
+                parsed.CheckIn.HasValue && parsed.CheckOut.HasValue,
+                sw.Elapsed.TotalMilliseconds);
+
             return Result<SearchListingsResponse>.Success(
                 new SearchListingsResponse(items, new SearchMetaResponse(nextCursor, totalEstimate)));
         }
         finally
         {
-            sw.Stop();
-            metrics.RecordSearchDuration(sw.Elapsed.TotalSeconds);
+            if (sw.IsRunning)
+            {
+                sw.Stop();
+                metrics.RecordSearchDuration(sw.Elapsed.TotalSeconds);
+            }
         }
     }
 
