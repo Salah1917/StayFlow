@@ -253,6 +253,7 @@ if (!builder.Environment.IsEnvironment("Testing"))
     var hangfireEnabled = builder.Configuration.GetValue("Hangfire:Enabled", true);
     if (hangfireEnabled)
     {
+        var useInMemoryStorage = builder.Configuration.GetValue("Hangfire:UseInMemoryStorage", false);
         var hangfireStorage = builder.Configuration.GetValue<string>("Hangfire:Storage") ?? "Postgres";
         builder.Services.AddHangfire(cfg =>
         {
@@ -260,7 +261,11 @@ if (!builder.Environment.IsEnvironment("Testing"))
                 .UseSimpleAssemblyNameTypeSerializer()
                 .UseRecommendedSerializerSettings();
 
-            if (string.Equals(hangfireStorage, "SqlServer", StringComparison.OrdinalIgnoreCase)
+            if (useInMemoryStorage)
+            {
+                cfg.UseInMemoryStorage();
+            }
+            else if (string.Equals(hangfireStorage, "SqlServer", StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrWhiteSpace(sqlServerConnection))
             {
                 cfg.UseSqlServerStorage(sqlServerConnection, new SqlServerStorageOptions
@@ -429,36 +434,46 @@ if (!app.Environment.IsEnvironment("Testing") && app.Configuration.GetValue("Han
         Authorization = [new HangfireDashboardAuthorizationFilter()]
     });
 
-    using var scope = app.Services.CreateScope();
-    var recurringJobs = scope.ServiceProvider.GetService<IRecurringJobManager>();
-    recurringJobs?.AddOrUpdate<OutboxProcessor>(
-        "outbox-dispatch-pending",
-        processor => processor.ProcessPendingBatchAsync(CancellationToken.None),
-        "*/1 * * * *");
-    recurringJobs?.AddOrUpdate<BookingLifecycleJobs>(
-        "booking-expire-holds",
-        jobs => jobs.ExpireHoldsAsync(CancellationToken.None),
-        "*/1 * * * *");
-    recurringJobs?.AddOrUpdate<BookingLifecycleJobs>(
-        "booking-checkin-transitions",
-        jobs => jobs.ProcessCheckInsAsync(CancellationToken.None),
-        "*/15 * * * *");
-    recurringJobs?.AddOrUpdate<BookingLifecycleJobs>(
-        "booking-checkout-transitions",
-        jobs => jobs.ProcessCheckOutsAsync(CancellationToken.None),
-        "*/15 * * * *");
-    recurringJobs?.AddOrUpdate<PaymentsLifecycleJobs>(
-        "payments-release-due-escrows",
-        jobs => jobs.ReleaseDueEscrowsAsync(CancellationToken.None),
-        "*/15 * * * *");
-    recurringJobs?.AddOrUpdate<PaymentsLifecycleJobs>(
-        "payments-weekly-payouts",
-        jobs => jobs.RunWeeklyPayoutsAsync(CancellationToken.None),
-        "0 3 * * 0");
-    recurringJobs?.AddOrUpdate<ReviewsLifecycleJobs>(
-        "reviews-publish-expired",
-        jobs => jobs.PublishExpiredReviewsAsync(CancellationToken.None),
-        "0 2 * * *");
+    try
+    {
+        using var scope = app.Services.CreateScope();
+        var recurringJobs = scope.ServiceProvider.GetService<IRecurringJobManager>();
+        recurringJobs?.AddOrUpdate<OutboxProcessor>(
+            "outbox-dispatch-pending",
+            processor => processor.ProcessPendingBatchAsync(CancellationToken.None),
+            "*/1 * * * *");
+        recurringJobs?.AddOrUpdate<BookingLifecycleJobs>(
+            "booking-expire-holds",
+            jobs => jobs.ExpireHoldsAsync(CancellationToken.None),
+            "*/1 * * * *");
+        recurringJobs?.AddOrUpdate<BookingLifecycleJobs>(
+            "booking-checkin-transitions",
+            jobs => jobs.ProcessCheckInsAsync(CancellationToken.None),
+            "*/15 * * * *");
+        recurringJobs?.AddOrUpdate<BookingLifecycleJobs>(
+            "booking-checkout-transitions",
+            jobs => jobs.ProcessCheckOutsAsync(CancellationToken.None),
+            "*/15 * * * *");
+        recurringJobs?.AddOrUpdate<PaymentsLifecycleJobs>(
+            "payments-release-due-escrows",
+            jobs => jobs.ReleaseDueEscrowsAsync(CancellationToken.None),
+            "*/15 * * * *");
+        recurringJobs?.AddOrUpdate<PaymentsLifecycleJobs>(
+            "payments-weekly-payouts",
+            jobs => jobs.RunWeeklyPayoutsAsync(CancellationToken.None),
+            "0 3 * * 0");
+        recurringJobs?.AddOrUpdate<ReviewsLifecycleJobs>(
+            "reviews-publish-expired",
+            jobs => jobs.PublishExpiredReviewsAsync(CancellationToken.None),
+            "0 2 * * *");
+    }
+    catch (Exception ex) when (app.Environment.IsDevelopment())
+    {
+        app.Logger.LogWarning(
+            ex,
+            "Skipping Hangfire recurring job registration because job storage is unreachable in {Environment}.",
+            app.Environment.EnvironmentName);
+    }
 }
 
 app.MapGet("/", () => Results.Ok(new { service = "StayFlow API", status = "ok" }));

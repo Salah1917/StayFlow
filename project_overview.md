@@ -1,8 +1,8 @@
 # StayFlow — Living Project Overview
 
-> **Last Updated:** Phase 6 + SignalR Redis startup resilience (`fix/signalr-redis-startup`)  
+> **Last Updated:** Phase 7 + Local Development Startup Resilience (`fix/local-dev-startup`)  
 > **Architecture:** ASP.NET Core 10 Modular Monolith (`net10.0`)  
-> **Branch:** `fix/signalr-redis-startup`
+> **Branch:** `fix/local-dev-startup`
 
 ---
 
@@ -34,7 +34,7 @@
 | Real-Time | SignalR (`/hubs/chat`, JWT `access_token` query string auth, per-user groups) |
 | Object Storage & Imaging | MinIO (`Minio` SDK), `SkiaSharp` (resizing & EXIF/GPS stripping) |
 | Email & Payments | MailKit (`MailKit` SMTP), Stripe-compatible `IPaymentGateway` / HMAC-SHA256 webhook verifier / `IRefundProcessor` / `IPayoutProvider` seams |
-| Background Jobs | Hangfire (`Hangfire.AspNetCore`, `Hangfire.PostgreSql`, `Hangfire.SqlServer`, `Hangfire.InMemory` in `Testing`) |
+| Background Jobs | Hangfire (`Hangfire.AspNetCore`, `Hangfire.PostgreSql`, `Hangfire.SqlServer`, `Hangfire.InMemory` in `Development`/`Testing`) |
 | Messaging / CQRS | MediatR 12.4.1 + FluentValidation 12.2.0 |
 | Observability | Serilog (`UseSerilogRequestLogging` + structured named properties across all modules/jobs), OpenTelemetry (ASP.NET Core, HttpClient, EF Core, Npgsql, SqlClient, Redis, Hangfire, OTLP exporter), `prometheus-net` (`/metrics`) |
 | Seeding | `tools/StayFlow.Seeder` (`Bogus`, PostgreSQL binary `COPY` + `SqlBulkCopy`) |
@@ -114,6 +114,7 @@ StayFlow.sln
 ### Final Polish (Phase 7)
 - **Seeder (`tools/StayFlow.Seeder`):** Bogus deterministic data generator + PostgreSQL binary `COPY` + `SqlBulkCopy` supporting `--demo` (5 hosts, 20 listings) and `--listings 100000` (100k listings across 16 cities, 500k strictly non-overlapping calendar entries, reviews, photos) + `--dry-run` + unit tests (`SeederTests`).
 - **Cross-Cutting Logging Pass:** Added `UseSerilogRequestLogging` (`UserId` + `CorrelationId`), Outbox batch summary logs, Hangfire job start/completion/count/failure logs (`BookingLifecycleJobs`, `PaymentsLifecycleJobs`, `ReviewsLifecycleJobs`), `ChatHub` connection/disconnect/error logs, and structured named-property logs across all 11 modules with zero PII/secrets.
+- **Local Development Startup Resilience:** `appsettings.Development.json` sets `ConnectionStrings:Redis` to `""` (in-memory SignalR + `InMemoryIdempotencyLock`) and `Hangfire:UseInMemoryStorage` to `true` (`false` default in `appsettings.json`); `Program.cs` selects `UseInMemoryStorage()` when enabled and wraps startup `IRecurringJobManager.AddOrUpdate` calls in a `Development`-only warning `try/catch` so `StayFlow.Api` boots cleanly without Redis or PostgreSQL while continuing to fail fast in non-Development environments.
 - **Full Documentation Suite:** Added root `README.md`, `docs/README.md`, `docs/SRS.md`, `docs/architecture.md`, `docs/database-schemas.md`, `docs/search-benchmarks.md`, and 4 Mermaid diagram suites under `docs/diagrams/`.
 
 ---
