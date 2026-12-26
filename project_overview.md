@@ -1,8 +1,8 @@
 # StayFlow — Living Project Overview
 
-> **Last Updated:** Phase 4 (Booking Engine: Quote, Holds, State Machine, Cancellations, Lifecycle Jobs, Request-to-Book)  
+> **Last Updated:** Phase 5 (Payments & Escrow Module: Checkout, Stripe Webhooks, Double-Entry Ledger, State Machine, Payouts, Disputes)  
 > **Architecture:** ASP.NET Core 10 Modular Monolith (`net10.0`)  
-> **Branch:** `feat/booking-engine`
+> **Branch:** `feat/payments-escrow`
 
 ---
 
@@ -14,7 +14,7 @@
 - **Strict Module Isolation:** Each module owns its own `DbContext` and database schema. Modules never query another module's tables directly and never reference each other or `StayFlow.Api`. Cross-module communication happens exclusively through public `I{Module}Api` interfaces, SharedKernel seam interfaces, or domain events (`MediatR` / Transactional Outbox).
 - **Dual-Database Split:**
   - **PostgreSQL 16 + PostGIS (`postgis/postgis:16-3.4`)** — `infra` (Outbox & Idempotency), `listings` (PostGIS `geography(Point, 4326)` + GIST index), `booking` (`bookings`, `booking_status_history`, `calendar_entries` + `btree_gist` exclusion constraint), and upcoming `search` schemas.
-  - **SQL Server** — `auth`, `users`, `media`, and `notifications` schemas, plus upcoming `payments`, `reviews`, `messaging`, and `analytics` schemas.
+  - **SQL Server** — `auth`, `users`, `media`, `notifications`, and `payments` schemas, plus upcoming `reviews`, `messaging`, and `analytics` schemas.
 - **Cross-Cutting Conventions:**
   - `snake_case` JSON serialization (`JsonNamingPolicy.SnakeCaseLower`) across controllers and minimal APIs.
   - RFC 7807 `ProblemDetails` with `trace_id` and `correlation_id` (`X-Request-Id`), zero stack traces outside Development.
@@ -32,7 +32,7 @@
 | Databases | PostgreSQL 16 + PostGIS (`Npgsql.EntityFrameworkCore.PostgreSQL`, NetTopologySuite), SQL Server (`Microsoft.EntityFrameworkCore.SqlServer`) |
 | Caching & Distributed Locking | Redis (`StackExchange.Redis`), `IMemoryCache` for short-lived profile/listing/amenity caches |
 | Object Storage & Imaging | MinIO (`Minio` SDK), `SkiaSharp` (resizing & EXIF/GPS stripping) |
-| Email | MailKit (`MailKit` SMTP) + Hangfire background retry jobs |
+| Email & Payments | MailKit (`MailKit` SMTP), Stripe-compatible `IPaymentGateway` / HMAC-SHA256 webhook verifier / `IRefundProcessor` / `IPayoutProvider` seams |
 | Background Jobs | Hangfire (`Hangfire.AspNetCore`, `Hangfire.PostgreSql`, `Hangfire.SqlServer`, `Hangfire.InMemory` in `Testing`) |
 | Messaging / CQRS | MediatR 12.4.1 + FluentValidation 12.2.0 |
 | Observability | Serilog, OpenTelemetry (ASP.NET Core, HttpClient, EF Core, Npgsql, SqlClient, Redis, Hangfire, OTLP exporter), `prometheus-net` (`/metrics`) |
@@ -58,11 +58,12 @@ StayFlow.sln
 │       ├── Media/                    # media schema (SQL Server + MinIO + SkiaSharp)
 │       ├── Notifications/            # notifications schema (SQL Server + MailKit + Hangfire)
 │       ├── Listings/                 # listings schema (PostgreSQL + PostGIS)
-│       └── Booking/                  # booking schema (PostgreSQL + btree_gist)
+│       ├── Booking/                  # booking schema (PostgreSQL + btree_gist)
+│       └── Payments/                 # payments schema (SQL Server)
 └── tests/
-    ├── StayFlow.ArchitectureTests/   # NetArchTest module isolation & public API seam rules (6 modules)
-    ├── StayFlow.UnitTests/           # 163 unit tests across SharedKernel, Api, Auth, Users, Media, Notifications, Listings, Booking
-    └── StayFlow.IntegrationTests/    # PostGIS (postgis/postgis:16-3.4) Testcontainers & 50-way booking concurrency integration tests
+    ├── StayFlow.ArchitectureTests/   # NetArchTest module isolation & public API seam rules (7 modules)
+    ├── StayFlow.UnitTests/           # 268 unit tests across SharedKernel, Api, Auth, Users, Media, Notifications, Listings, Booking, Payments
+    └── StayFlow.IntegrationTests/    # PostGIS (postgis/postgis:16-3.4) Testcontainers, 50-way booking concurrency & payments tests
 ```
 
 ---
@@ -70,34 +71,33 @@ StayFlow.sln
 ## 4. Implemented Modules & Components
 
 ### Foundation (`StayFlow.SharedKernel` & `StayFlow.Api` — Phase 1)
-- `Entity<TId>`, `AggregateRoot<TId>`, `ValueObject`, `Money`, `Result`/`Error`, `Guard`, `PagedResult<T>`, `CorrelationIdMiddleware`, `ValidationBehavior<,>`, Transactional Outbox (`OutboxMessage`, `OutboxProcessor` with dead-letter & admin replay), `[RequiresIdempotency]` + `IdempotencyMiddleware` (`RedisIdempotencyLock` + PostgreSQL `infra.idempotency_records`), OpenTelemetry, Serilog, `/metrics` (`PrometheusBookingMetrics`), `/health`, `/ready`, Hangfire, and cross-module adapters.
+- `Entity<TId>`, `AggregateRoot<TId>`, `ValueObject`, `Money`, `Result`/`Error`, `Guard`, `PagedResult<T>`, `CorrelationIdMiddleware`, `ValidationBehavior<,>`, Transactional Outbox (`OutboxMessage`, `OutboxProcessor` with dead-letter & admin replay), `[RequiresIdempotency]` + `IdempotencyMiddleware`, OpenTelemetry, Serilog, `/metrics` (`PrometheusBookingMetrics`, `PrometheusEscrowMetrics`), `/health`, `/ready`, Hangfire, and cross-module adapters.
 
-### Auth, Users, Media & Notifications (Phases 2)
+### Auth, Users, Media & Notifications (Phase 2)
 - **Auth (`auth` schema):** `guest`/`host`/`admin` roles, OTP verification, refresh token rotation + reuse revocation, password reset, `POST /api/users/me/become-host`.
-- **Users (`users` schema):** `GET/PUT /api/users/me` (30s cache), `HostProfile` (`PUT /api/hosts/me`, `GET /api/hosts/{id}` 5m cache), verification stub, payout-method stub (`FakePayoutProvider`), admin user management + `UserStatusChanged`.
+- **Users (`users` schema):** `GET/PUT /api/users/me` (30s cache), `HostProfile` (`PUT /api/hosts/me`, `GET /api/hosts/{id}` 5m cache), verification stub, payout-method stub (`FakePayoutProvider`, `UsersHostPayoutMethodReader`), admin user management + `UserStatusChanged`.
 - **Media (`media` schema):** `FileValidator`, `SkiaImageProcessor` (400px/1024px/1920px JPEG variants with EXIF/GPS stripped), `MinioObjectStorage`, listing photo gallery (`POST/PUT/DELETE /api/host/listings/{id}/photos*`).
-- **Notifications (`notifications` schema):** `MailKitEmailSender`, `HangfireNotificationQueue` + `NotificationEmailJob` (3 retries with backoff), `IRealtimeNotificationPusher` seam, 14 MediatR handlers, `GET/PUT /api/notifications*` and `/api/users/me/notification-settings`.
+- **Notifications (`notifications` schema):** `MailKitEmailSender`, `HangfireNotificationQueue` + `NotificationEmailJob`, `IRealtimeNotificationPusher` seam, 14 MediatR handlers, `GET/PUT /api/notifications*` and `/api/users/me/notification-settings`.
 
-### Listings Module (`src/Modules/Listings`, `listings` schema — PostgreSQL + PostGIS — Phase 3)
-- `Listing` (PostGIS `geography(Point, 4326)` + GIST index, unique slug, validated IANA `time_zone`, soft delete `deleted_at`), 20 seeded `Amenity` items, `WishlistItem`, `ListingOwnerRequirement`, `ApproximateLocationCalculator`, `ListingsMediaGuard`, `ListingsHostListingsProvider`, `ListingsLookupProvider` (`GetAccessDetailsAsync` for exact address).
+### Listings & Booking Modules (Phases 3 & 4)
+- **Listings (`listings` schema):** PostGIS `geography(Point, 4326)` + GIST index, 20 seeded `Amenity` items, `WishlistItem`, `ListingOwnerRequirement`, `ApproximateLocationCalculator`, publish checklist, soft delete protection.
+- **Booking (`booking` schema):** `CalendarEntry` + `btree_gist` exclusion constraint `no_overlapping_entries` (`23P01` -> `409`), `PricingCalculator` + `IPricingStrategy`, `BookingStateMachine` + `BookingStatusHistory`, `CancellationPolicyCalculator`, `PaymentSucceededHandler` (with late-payment calendar reacquisition & `PaymentRefundRequested`), `BookingLifecycleJobs`, `IBookingPaymentSeam` (checkout snapshot, hold extension, check-in window).
 
-### Booking Module (`src/Modules/Booking`, `booking` schema — PostgreSQL — Phases 3 & 4)
-- **Calendar & Concurrency:**
-  - `CalendarEntry` (`booking.calendar_entries` with half-open `[)` `NpgsqlRange<DateOnly>` `daterange`) + raw SQL `btree_gist` exclusion constraint `no_overlapping_entries`.
-  - PostgreSQL `23P01` exclusion violation mapped to `dates_unavailable` (`409 Conflict`) and increments `booking_conflicts_total`.
-  - `ListingPricing` + pure `PricingCalculator` + pluggable `IPricingStrategy` (`EarlyBirdDiscountStrategy`, `LastMinuteDiscountStrategy`, `OccupancySurgeStrategy`) + `ListingBookingSettings`.
-- **Booking Engine (`Booking`, `BookingStatusHistory` with `xmin` concurrency):**
-  - `BookingStateMachine` + `BookingStatusHistory`: enforces all lifecycle transitions (`requested`, `pending_payment`, `confirmed`, `in_stay`, `completed`, `expired`, `declined`, `cancelled_by_guest`, `cancelled_by_host`) returning `409 invalid_transition` for terminal/invalid changes.
-  - `CancellationPolicyCalculator`: pure refund calculation for `flexible`, `moderate`, and `strict` policies in the listing's IANA time zone using the booking's stored policy snapshot (guest service fee refunded only on 100% refunds; host cancellation issues 100% refund + records penalty).
-  - **Late Payment Handling (`PaymentSucceededHandler`):** confirms `pending_payment`, ignores duplicate `confirmed`, attempts calendar reacquisition on `expired` bookings and publishes `PaymentRefundRequested` if dates were taken meanwhile; writes `BookingConfirmed` via transactional outbox.
-  - **Host Ban Handling (`UserBannedCancelBookingsHandler`):** cancels future confirmed/pending bookings for banned hosts with full guest refunds and frees calendar dates.
-  - **Hangfire Lifecycle Jobs (`BookingLifecycleJobs`):** `booking-expire-holds` (every 1m, increments `booking_holds_expired_total`), `booking-checkin-transitions` (every 15m, listing TZ), `booking-checkout-transitions` (every 15m, listing TZ), protected by `xmin` optimistic concurrency.
-  - **Cross-Module Seams:** `IBookingPaymentSeam` (`GetForCheckoutAsync`, `ExtendHoldForCheckoutAsync`) for Phase 5 Payments; live `HasFutureBookingsAsync` in `BookingInfoProvider`.
-  - **Endpoints:**
-    - `POST /api/bookings/quote`, `POST /api/bookings` (`[RequiresIdempotency]`, `booking` rate limit)
-    - `GET /api/bookings/me?status=upcoming|current|past|cancelled`, `GET /api/bookings/{id}`, `GET /api/bookings/{id}/listing-access`, `GET /api/bookings/{id}/cancellation-preview`, `POST /api/bookings/{id}/cancel`
-    - `GET /api/host/reservations`, `POST /api/host/bookings/{id}/accept`, `POST /api/host/bookings/{id}/decline`
-    - `GET /api/host/listings/{id}/calendar`, `GET /api/listings/{slug}/availability`, `POST/DELETE /api/host/listings/{id}/blocks`, `GET/PUT /api/host/listings/{id}/pricing`, `PUT /api/host/listings/{id}/booking-settings`
+### Payments & Escrow Module (`src/Modules/Payments`, `payments` schema — SQL Server — Phase 5)
+- **Entities (`InitialPayments` migration):** `Payment` (with SQL Server `row_version` optimistic concurrency), `EscrowLedgerEntry` (insert-only with unique index on `(payment_id, entry_type, source_event_id)`), `Refund`, `HostPayout`, `Dispute`, `WebhookEvent`.
+- **Append-Only Double-Entry Escrow Ledger (`EscrowLedgerFactory`):**
+  - Accounts: `GuestFundsHeld`, `HostPayablePending`, `HostPayableAvailable`, `PlatformRevenue`, `RefundsPayable`.
+  - Every payment's ledger entries mathematically sum to `0` across accounts at every step (capture, partial/full refund allocation & disbursement, escrow release, payout). Host earnings are always computed directly from ledger sums.
+- **Payment State Machine (`PaymentStateMachine`):**
+  - States: `pending` -> `held` -> `release_scheduled` -> `released` -> `paid_out`, plus `on_hold`, `partially_refunded`, `refunded`, `failed` (`409 invalid_transition` on invalid/terminal changes).
+- **Checkout & Stripe Webhook:**
+  - `POST /api/payments/checkout`: reads `IBookingPaymentSeam` (`403` wrong guest, `409` expired/invalid), extends hold, creates/reuses PaymentIntent using `booking_id` idempotency key.
+  - `POST /api/payments/webhook`: verifies HMAC-SHA256 `Stripe-Signature` (`400` on invalid), deduplicates `event_id` (`200 duplicate=true`), handles `payment_intent.succeeded` (enqueues `PaymentSucceeded` via outbox), `payment_intent.payment_failed`, and `charge.refunded` (enqueues `PaymentRefunded` via outbox).
+- **Escrow Release, Host Earnings, Payouts & Disputes:**
+  - `BookingCheckedInHandler` schedules release at `check_in + 24 hours`.
+  - `PaymentsLifecycleJobs`: `payments-release-due-escrows` (every 15m; skips open disputes, sets `escrow_release_lag_seconds`, publishes `EscrowReleased`) and `payments-weekly-payouts` (weekly Sunday 03:00 UTC; checks `IHostPayoutMethodReader`, calls `IPayoutProvider.PayoutAsync`, alerts after 3 failures).
+  - `BookingCancelledHandler` & `PaymentRefundRequestedHandler` process refunds via `IRefundProcessor` and write balanced reversing ledger entries.
+  - Endpoints: `GET /api/host/earnings`, `GET /api/host/earnings/transactions`, `GET /api/host/payouts`, `POST /api/bookings/{id}/report-issue` (within 24h of check-in -> moves payment `on_hold`), `GET /api/admin/disputes`, `POST /api/admin/disputes/{id}/resolve` (`release`, `refund_full`, `refund_partial`).
 
 ---
 
@@ -108,7 +108,7 @@ StayFlow.sln
 | Foundation (`SharedKernel`, `Api`, Test Suites) | PostgreSQL (`infra`) + Dual-DB Ready | **Completed (Phase 1)** |
 | `Auth`, `Users`, `Media`, `Notifications` | SQL Server + MinIO + MailKit/Hangfire | **Completed (Phase 2)** |
 | `Listings` | PostgreSQL + PostGIS (`listings`) | **Completed (Phase 3)** |
-| `Booking` (Calendar, Pricing & Full Booking Engine) | PostgreSQL (`booking`) | **Completed (Phases 3 & 4)** |
-| `Payments` (Checkout, Webhook, Escrow Ledger, Payouts, Disputes) | SQL Server (`payments`) | Planned (Phase 5) |
+| `Booking` (Calendar, Pricing & Booking Engine) | PostgreSQL (`booking`) | **Completed (Phases 3 & 4)** |
+| `Payments` (Checkout, Webhook, Escrow Ledger, Payouts, Disputes) | SQL Server (`payments`) | **Completed (Phase 5)** |
 | `Search` (PostGIS Radius/Viewport, Cursor Pagination, Map Pins) | PostgreSQL + PostGIS (`search`) | Planned (Phase 6) |
 | `Reviews`, `Messaging` (SignalR), `Analytics` | SQL Server | Planned (Phase 6) |

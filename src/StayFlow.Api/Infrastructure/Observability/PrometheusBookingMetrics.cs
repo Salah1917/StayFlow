@@ -14,3 +14,9 @@ public sealed class PrometheusBookingMetrics : IBookingMetrics
         }
     }
 }
+
+public sealed class PrometheusEscrowMetrics : IEscrowMetrics
+{
+    public void SetEscrowReleaseLagSeconds(double lagSeconds) =>
+        StayFlowMetrics.EscrowReleaseLagSeconds.Set(Math.Max(0, lagSeconds));
+}

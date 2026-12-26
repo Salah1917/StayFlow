@@ -6,9 +6,9 @@ namespace StayFlow.ArchitectureTests;
 public sealed class PublicApiSeamTests
 {
     [Fact]
-    public void Phase2_and_Phase3_modules_are_present_and_expose_public_api_facades()
+    public void Implemented_modules_are_present_and_expose_public_api_facades()
     {
-        var expectedPresent = new[] { "Auth", "Users", "Media", "Notifications", "Listings", "Booking" };
+        var expectedPresent = new[] { "Auth", "Users", "Media", "Notifications", "Listings", "Booking", "Payments" };
         var presentNames = Modules.PresentModules().Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
 
         foreach (var expected in expectedPresent)

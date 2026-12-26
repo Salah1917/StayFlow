@@ -40,6 +40,8 @@ using StayFlow.Modules.Media;
 using StayFlow.Modules.Media.Services;
 using StayFlow.Modules.Notifications;
 using StayFlow.Modules.Notifications.Services;
+using StayFlow.Modules.Payments;
+using StayFlow.Modules.Payments.Services;
 using StayFlow.Modules.Users;
 using StayFlow.Modules.Users.Services;
 using StayFlow.SharedKernel.Behaviors;
@@ -125,6 +127,7 @@ builder.Services.AddControllers()
     .AddApplicationPart(typeof(NotificationsManager).Assembly)
     .AddApplicationPart(typeof(ListingsManager).Assembly)
     .AddApplicationPart(typeof(CalendarAndPricingManager).Assembly)
+    .AddApplicationPart(typeof(PaymentsManager).Assembly)
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
@@ -177,10 +180,12 @@ if (!builder.Environment.IsEnvironment("Testing"))
     builder.Services.AddNotificationsModule(builder.Configuration);
     builder.Services.AddListingsModule(builder.Configuration);
     builder.Services.AddBookingModule(builder.Configuration);
+    builder.Services.AddPaymentsModule(builder.Configuration);
     builder.Services.AddScoped<IUserEmailProvider, UsersEmailProviderAdapter>();
     builder.Services.AddScoped<IListingPhotosProvider, MediaListingPhotosProvider>();
     builder.Services.AddScoped<IHostSummaryProvider, UsersHostSummaryProvider>();
     builder.Services.AddSingleton<IBookingMetrics, PrometheusBookingMetrics>();
+    builder.Services.AddSingleton<IEscrowMetrics, PrometheusEscrowMetrics>();
 
     if (!string.IsNullOrWhiteSpace(postgresConnection))
     {
@@ -384,6 +389,14 @@ if (!app.Environment.IsEnvironment("Testing") && app.Configuration.GetValue("Han
         "booking-checkout-transitions",
         jobs => jobs.ProcessCheckOutsAsync(CancellationToken.None),
         "*/15 * * * *");
+    recurringJobs?.AddOrUpdate<PaymentsLifecycleJobs>(
+        "payments-release-due-escrows",
+        jobs => jobs.ReleaseDueEscrowsAsync(CancellationToken.None),
+        "*/15 * * * *");
+    recurringJobs?.AddOrUpdate<PaymentsLifecycleJobs>(
+        "payments-weekly-payouts",
+        jobs => jobs.RunWeeklyPayoutsAsync(CancellationToken.None),
+        "0 3 * * 0");
 }
 
 app.MapGet("/", () => Results.Ok(new { service = "StayFlow API", status = "ok" }));
