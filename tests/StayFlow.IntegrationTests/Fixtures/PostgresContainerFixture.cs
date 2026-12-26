@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using StayFlow.Api.Infrastructure.Persistence;
+using StayFlow.Modules.Booking.Data;
+using StayFlow.Modules.Listings.Data;
 using Testcontainers.PostgreSql;
 
 namespace StayFlow.IntegrationTests.Fixtures;
@@ -36,6 +38,12 @@ public sealed class PostgresContainerFixture : IAsyncLifetime
 
         await using var db = CreateInfraDbContext();
         await db.Database.MigrateAsync();
+
+        await using var listingsDb = CreateListingsDbContext();
+        await listingsDb.Database.MigrateAsync();
+
+        await using var bookingDb = CreateBookingDbContext();
+        await bookingDb.Database.MigrateAsync();
     }
 
     public InfraDbContext CreateInfraDbContext()
@@ -47,6 +55,32 @@ public sealed class PostgresContainerFixture : IAsyncLifetime
             .Options;
 
         return new InfraDbContext(options);
+    }
+
+    public ListingsDbContext CreateListingsDbContext()
+    {
+        var options = new DbContextOptionsBuilder<ListingsDbContext>()
+            .UseNpgsql(
+                ConnectionString,
+                npgsql =>
+                {
+                    npgsql.UseNetTopologySuite();
+                    npgsql.MigrationsHistoryTable("__EFMigrationsHistory", ListingsDbContext.SchemaName);
+                })
+            .Options;
+
+        return new ListingsDbContext(options);
+    }
+
+    public BookingDbContext CreateBookingDbContext()
+    {
+        var options = new DbContextOptionsBuilder<BookingDbContext>()
+            .UseNpgsql(
+                ConnectionString,
+                npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", BookingDbContext.SchemaName))
+            .Options;
+
+        return new BookingDbContext(options);
     }
 
     public async Task DisposeAsync()

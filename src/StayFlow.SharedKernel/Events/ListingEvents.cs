@@ -21,3 +21,14 @@ public sealed record ListingUnpublished(
     Guid HostId,
     string? Reason,
     DateTimeOffset OccurredAt) : INotification;
+
+public sealed record ListingPricingUpdated(
+    Guid ListingId,
+    long BasePrice,
+    string Currency,
+    DateTimeOffset OccurredAt) : INotification;
+
+public sealed record ListingBookingSettingsUpdated(
+    Guid ListingId,
+    bool InstantBook,
+    DateTimeOffset OccurredAt) : INotification;

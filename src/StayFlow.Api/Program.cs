@@ -24,6 +24,7 @@ using StayFlow.Api.Infrastructure.Exceptions;
 using StayFlow.Api.Infrastructure.Hangfire;
 using StayFlow.Api.Infrastructure.Health;
 using StayFlow.Api.Infrastructure.Idempotency;
+using StayFlow.Api.Infrastructure.Listings;
 using StayFlow.Api.Infrastructure.Notifications;
 using StayFlow.Api.Infrastructure.Observability;
 using StayFlow.Api.Infrastructure.Outbox;
@@ -31,6 +32,10 @@ using StayFlow.Api.Infrastructure.Persistence;
 using StayFlow.Api.Infrastructure.RateLimiting;
 using StayFlow.Modules.Auth;
 using StayFlow.Modules.Auth.Services;
+using StayFlow.Modules.Booking;
+using StayFlow.Modules.Booking.Services;
+using StayFlow.Modules.Listings;
+using StayFlow.Modules.Listings.Services;
 using StayFlow.Modules.Media;
 using StayFlow.Modules.Media.Services;
 using StayFlow.Modules.Notifications;
@@ -41,6 +46,7 @@ using StayFlow.SharedKernel.Behaviors;
 using StayFlow.SharedKernel.Correlation;
 using StayFlow.SharedKernel.Idempotency;
 using StayFlow.SharedKernel.Identity;
+using StayFlow.SharedKernel.Listings;
 using StayFlow.SharedKernel.Middleware;
 using StayFlow.SharedKernel.Outbox;
 using StayFlow.SharedKernel.Time;
@@ -116,6 +122,8 @@ builder.Services.AddControllers()
     .AddApplicationPart(typeof(UsersManager).Assembly)
     .AddApplicationPart(typeof(MediaManager).Assembly)
     .AddApplicationPart(typeof(NotificationsManager).Assembly)
+    .AddApplicationPart(typeof(ListingsManager).Assembly)
+    .AddApplicationPart(typeof(CalendarAndPricingManager).Assembly)
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
@@ -166,7 +174,11 @@ if (!builder.Environment.IsEnvironment("Testing"))
     builder.Services.AddUsersModule(builder.Configuration);
     builder.Services.AddMediaModule(builder.Configuration);
     builder.Services.AddNotificationsModule(builder.Configuration);
+    builder.Services.AddListingsModule(builder.Configuration);
+    builder.Services.AddBookingModule(builder.Configuration);
     builder.Services.AddScoped<IUserEmailProvider, UsersEmailProviderAdapter>();
+    builder.Services.AddScoped<IListingPhotosProvider, MediaListingPhotosProvider>();
+    builder.Services.AddScoped<IHostSummaryProvider, UsersHostSummaryProvider>();
 
     if (!string.IsNullOrWhiteSpace(postgresConnection))
     {
