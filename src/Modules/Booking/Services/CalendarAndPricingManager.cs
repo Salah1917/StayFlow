@@ -17,7 +17,7 @@ public sealed class CalendarAndPricingManager(
     IListingLookupProvider listingLookup,
     IPublisher publisher,
     IClock clock,
-    ILogger<CalendarAndPricingManager> logger) : IBookingApi
+    ILogger<CalendarAndPricingManager> logger)
 {
     public const int MaxCalendarRangeDays = 366;
 

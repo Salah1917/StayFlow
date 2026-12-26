@@ -14,6 +14,8 @@ public sealed class BookingDbContext : DbContext
     public DbSet<CalendarEntry> CalendarEntries => Set<CalendarEntry>();
     public DbSet<ListingPricing> ListingPricings => Set<ListingPricing>();
     public DbSet<ListingBookingSettings> ListingBookingSettings => Set<ListingBookingSettings>();
+    public DbSet<Domain.Booking> Bookings => Set<Domain.Booking>();
+    public DbSet<BookingStatusHistory> BookingStatusHistory => Set<BookingStatusHistory>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

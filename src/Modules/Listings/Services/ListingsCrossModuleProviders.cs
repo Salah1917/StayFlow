@@ -19,9 +19,34 @@ public sealed class ListingsLookupProvider(IListingsRepository repository) : ILi
         return listing is null ? null : Map(listing);
     }
 
+    public async Task<ListingAccessDetailsDto?> GetAccessDetailsAsync(Guid listingId, CancellationToken cancellationToken = default)
+    {
+        var listing = await repository.FindByIdAsync(listingId, includeAmenities: false, cancellationToken);
+        if (listing is null)
+        {
+            return null;
+        }
+
+        return new ListingAccessDetailsDto(
+            listing.Id,
+            listing.Title,
+            listing.Address.Line1,
+            listing.Address.City,
+            listing.Address.Region,
+            listing.Address.Country,
+            listing.Address.PostalCode,
+            listing.Latitude,
+            listing.Longitude,
+            listing.HouseRules.QuietHours,
+            listing.HouseRules.Smoking,
+            listing.HouseRules.Pets,
+            listing.HouseRules.Parties);
+    }
+
     private static ListingLookupDto Map(Listing listing) => new(
         listing.Id,
         listing.HostId,
+        listing.Title,
         listing.Slug,
         listing.TimeZone,
         listing.Status == ListingStatus.Published,
