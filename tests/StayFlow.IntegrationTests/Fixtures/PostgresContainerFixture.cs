@@ -3,6 +3,7 @@ using Npgsql;
 using StayFlow.Api.Infrastructure.Persistence;
 using StayFlow.Modules.Booking.Data;
 using StayFlow.Modules.Listings.Data;
+using StayFlow.Modules.Search.Data;
 using Testcontainers.PostgreSql;
 
 namespace StayFlow.IntegrationTests.Fixtures;
@@ -44,6 +45,9 @@ public sealed class PostgresContainerFixture : IAsyncLifetime
 
         await using var bookingDb = CreateBookingDbContext();
         await bookingDb.Database.MigrateAsync();
+
+        await using var searchDb = CreateSearchDbContext();
+        await searchDb.Database.MigrateAsync();
     }
 
     public InfraDbContext CreateInfraDbContext()
@@ -81,6 +85,21 @@ public sealed class PostgresContainerFixture : IAsyncLifetime
             .Options;
 
         return new BookingDbContext(options);
+    }
+
+    public SearchDbContext CreateSearchDbContext()
+    {
+        var options = new DbContextOptionsBuilder<SearchDbContext>()
+            .UseNpgsql(
+                ConnectionString,
+                npgsql =>
+                {
+                    npgsql.UseNetTopologySuite();
+                    npgsql.MigrationsHistoryTable("__EFMigrationsHistory", SearchDbContext.SchemaName);
+                })
+            .Options;
+
+        return new SearchDbContext(options);
     }
 
     public async Task DisposeAsync()
