@@ -31,6 +31,7 @@ public static class MessagingServiceCollectionExtensions
             signalR.AddStackExchangeRedis(redisConnection, options =>
             {
                 options.Configuration.ChannelPrefix = StackExchange.Redis.RedisChannel.Literal("stayflow:signalr:");
+                options.Configuration.AbortOnConnectFail = false;
             });
         }
 

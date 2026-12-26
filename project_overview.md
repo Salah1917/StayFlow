@@ -1,8 +1,8 @@
 # StayFlow — Living Project Overview
 
-> **Last Updated:** Phase 7 (Complete — `StayFlow.Seeder`, Cross-Cutting Serilog Logging Pass, Full `docs/` + Mermaid Suite, and `README.md`)  
+> **Last Updated:** Phase 6 + SignalR Redis startup resilience (`fix/signalr-redis-startup`)  
 > **Architecture:** ASP.NET Core 10 Modular Monolith (`net10.0`)  
-> **Branch:** `feat/seeder-logging-docs`
+> **Branch:** `fix/signalr-redis-startup`
 
 ---
 
