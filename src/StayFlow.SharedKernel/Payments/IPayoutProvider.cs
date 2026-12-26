@@ -22,3 +22,10 @@ public interface IPayoutProvider
         PayoutRequest request,
         CancellationToken cancellationToken = default);
 }
+
+public interface IHostPayoutMethodReader
+{
+    Task<string?> GetPayoutMethodTokenAsync(
+        Guid hostId,
+        CancellationToken cancellationToken = default);
+}

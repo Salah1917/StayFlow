@@ -34,6 +34,7 @@ public static class UsersServiceCollectionExtensions
         services.TryAddScoped<IHostListingsProvider, NullHostListingsProvider>();
         services.TryAddScoped<IHostResponseStatsProvider, NullHostResponseStatsProvider>();
         services.TryAddScoped<IPayoutProvider, FakePayoutProvider>();
+        services.AddScoped<IHostPayoutMethodReader, UsersHostPayoutMethodReader>();
 
         services.AddMediatR(options => options.RegisterServicesFromAssembly(typeof(UsersDbContext).Assembly));
 

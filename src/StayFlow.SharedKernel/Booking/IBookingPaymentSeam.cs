@@ -32,4 +32,17 @@ public interface IBookingPaymentSeam
         Guid guestId,
         TimeSpan extension,
         CancellationToken cancellationToken = default);
+
+    Task<Result<BookingCheckInWindowInfo>> GetCheckInWindowAsync(
+        Guid bookingId,
+        Guid guestId,
+        CancellationToken cancellationToken = default);
 }
+
+public sealed record BookingCheckInWindowInfo(
+    Guid BookingId,
+    Guid ListingId,
+    Guid GuestId,
+    Guid HostId,
+    string Status,
+    DateTimeOffset CheckInInstantUtc);

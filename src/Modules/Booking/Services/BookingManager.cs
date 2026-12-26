@@ -809,6 +809,32 @@ public sealed class BookingManager(
         return Result<DateTimeOffset>.Success(booking.HoldExpiresAt!.Value);
     }
 
+    public async Task<Result<BookingCheckInWindowInfo>> GetCheckInWindowAsync(
+        Guid bookingId,
+        Guid guestId,
+        CancellationToken cancellationToken = default)
+    {
+        var booking = await bookingRepo.FindByIdAsync(bookingId, includeHistory: false, cancellationToken);
+        if (booking is null)
+        {
+            return Fail<BookingCheckInWindowInfo>("booking_not_found", "Booking not found.", ErrorType.NotFound);
+        }
+
+        if (booking.GuestId != guestId)
+        {
+            return Fail<BookingCheckInWindowInfo>("booking_owner_only", "Only the booking guest can report an issue.", ErrorType.Forbidden);
+        }
+
+        var checkInUtc = BookingTimeZoneHelper.ToUtcInstant(booking.CheckIn, booking.CheckInTime, booking.ListingTimeZone);
+        return Result<BookingCheckInWindowInfo>.Success(new BookingCheckInWindowInfo(
+            booking.Id,
+            booking.ListingId,
+            booking.GuestId,
+            booking.HostId,
+            BookingStateMachine.ToSnakeCase(booking.Status),
+            checkInUtc));
+    }
+
     // ==================== Lifecycle Jobs (Story 6.7) ====================
 
     public async Task<int> ExpirePendingHoldsAsync(int batchSize = 50, CancellationToken cancellationToken = default)
