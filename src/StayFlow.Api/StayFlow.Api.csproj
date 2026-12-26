@@ -10,6 +10,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\StayFlow.SharedKernel\StayFlow.SharedKernel.csproj" />
+    <ProjectReference Include="..\Modules\Auth\Auth.csproj" />
+    <ProjectReference Include="..\Modules\Users\Users.csproj" />
+    <ProjectReference Include="..\Modules\Media\Media.csproj" />
+    <ProjectReference Include="..\Modules\Notifications\Notifications.csproj" />
   </ItemGroup>
 
   <ItemGroup>

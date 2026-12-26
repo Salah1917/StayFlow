@@ -8,8 +8,10 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="SkiaSharp" />
     <PackageReference Include="Testcontainers.PostgreSql" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio">
@@ -21,6 +23,10 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\StayFlow.Api\StayFlow.Api.csproj" />
     <ProjectReference Include="..\..\src\StayFlow.SharedKernel\StayFlow.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Auth\Auth.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Users\Users.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Media\Media.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Notifications\Notifications.csproj" />
   </ItemGroup>
 
 </Project>

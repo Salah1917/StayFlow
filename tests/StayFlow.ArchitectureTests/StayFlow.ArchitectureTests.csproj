@@ -18,6 +18,10 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\StayFlow.Api\StayFlow.Api.csproj" />
     <ProjectReference Include="..\..\src\StayFlow.SharedKernel\StayFlow.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Auth\Auth.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Users\Users.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Media\Media.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Notifications\Notifications.csproj" />
   </ItemGroup>
 
 </Project>
