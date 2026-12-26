@@ -25,6 +25,10 @@
     <ProjectReference Include="..\..\src\Modules\Listings\Listings.csproj" />
     <ProjectReference Include="..\..\src\Modules\Booking\Booking.csproj" />
     <ProjectReference Include="..\..\src\Modules\Payments\Payments.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Search\Search.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Reviews\Reviews.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Messaging\Messaging.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Analytics\Analytics.csproj" />
   </ItemGroup>
 
 </Project>

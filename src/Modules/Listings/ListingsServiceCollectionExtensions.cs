@@ -7,6 +7,7 @@ using StayFlow.Modules.Listings.Authorization;
 using StayFlow.Modules.Listings.Data;
 using StayFlow.Modules.Listings.Services;
 using StayFlow.SharedKernel.Listings;
+using StayFlow.SharedKernel.Search;
 using StayFlow.SharedKernel.Users;
 
 namespace StayFlow.Modules.Listings;
@@ -42,6 +43,7 @@ public static class ListingsServiceCollectionExtensions
         services.AddScoped<IListingLookupProvider, ListingsLookupProvider>();
         services.AddScoped<IListingMediaGuard, ListingsMediaGuard>();
         services.AddScoped<IHostListingsProvider, ListingsHostListingsProvider>();
+        services.AddScoped<IListingSearchSource, ListingsSearchSource>();
 
         // Default fallbacks for seams owned by Media / Users / Booking / Reviews
         services.TryAddScoped<IListingPhotosProvider, NullListingPhotosProvider>();

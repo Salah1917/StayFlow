@@ -19,6 +19,9 @@ using StayFlow.Api.Infrastructure.Listings;
 using StayFlow.Api.Infrastructure.Notifications;
 using StayFlow.Api.Infrastructure.Observability;
 using StayFlow.Api.Infrastructure.Persistence;
+using StayFlow.Modules.Analytics;
+using StayFlow.Modules.Analytics.Data;
+using StayFlow.Modules.Analytics.Services;
 using StayFlow.Modules.Auth;
 using StayFlow.Modules.Auth.Data;
 using StayFlow.Modules.Auth.Events;
@@ -36,12 +39,21 @@ using StayFlow.Modules.Listings.Services;
 using StayFlow.Modules.Media;
 using StayFlow.Modules.Media.Data;
 using StayFlow.Modules.Media.Services;
+using StayFlow.Modules.Messaging;
+using StayFlow.Modules.Messaging.Data;
+using StayFlow.Modules.Messaging.Services;
 using StayFlow.Modules.Notifications;
 using StayFlow.Modules.Notifications.Data;
 using StayFlow.Modules.Notifications.Services;
 using StayFlow.Modules.Payments;
 using StayFlow.Modules.Payments.Data;
 using StayFlow.Modules.Payments.Services;
+using StayFlow.Modules.Reviews;
+using StayFlow.Modules.Reviews.Data;
+using StayFlow.Modules.Reviews.Services;
+using StayFlow.Modules.Search;
+using StayFlow.Modules.Search.Data;
+using StayFlow.Modules.Search.Services;
 using StayFlow.Modules.Users;
 using StayFlow.Modules.Users.Data;
 using StayFlow.Modules.Users.Services;
@@ -52,6 +64,8 @@ using StayFlow.SharedKernel.Listings;
 using StayFlow.SharedKernel.Messaging;
 using StayFlow.SharedKernel.Observability;
 using StayFlow.SharedKernel.Payments;
+using StayFlow.SharedKernel.Reviews;
+using StayFlow.SharedKernel.Search;
 using StayFlow.SharedKernel.Users;
 
 namespace StayFlow.IntegrationTests.Fixtures;
@@ -150,7 +164,43 @@ public sealed class StayFlowApiFactory : WebApplicationFactory<Program>
             services.AddScoped<IHostListingsProvider, ListingsHostListingsProvider>();
             services.AddScoped<IListingPhotosProvider, MediaListingPhotosProvider>();
             services.AddScoped<IHostSummaryProvider, UsersHostSummaryProvider>();
-            services.AddScoped<IListingRatingsProvider, NullListingRatingsProvider>();
+
+            // Search module (real PostgreSQL + PostGIS)
+            services.AddDbContext<SearchDbContext>(options =>
+                options.UseNpgsql(
+                    _postgres.ConnectionString,
+                    npgsql =>
+                    {
+                        npgsql.UseNetTopologySuite();
+                        npgsql.MigrationsHistoryTable("__EFMigrationsHistory", SearchDbContext.SchemaName);
+                    }));
+            services.AddScoped<IGeocodingService, SeededPlacesGeocodingService>();
+            services.AddScoped<SearchManager>();
+            services.AddScoped<ISearchApi>(sp => sp.GetRequiredService<SearchManager>());
+            services.AddScoped<IListingSearchSource, ListingsSearchSource>();
+            services.AddSingleton<ISearchMetrics, PrometheusSearchMetrics>();
+
+            // Reviews module (InMemory SQL Server stand-in)
+            services.AddDbContext<ReviewsDbContext>(options => options.UseInMemoryDatabase($"Reviews_{_inMemoryPrefix}"));
+            services.AddScoped<ReviewsManager>();
+            services.AddScoped<IReviewsApi>(sp => sp.GetRequiredService<ReviewsManager>());
+            services.AddScoped<ReviewsLifecycleJobs>();
+            services.AddScoped<IListingRatingsProvider, ReviewsListingRatingsProvider>();
+
+            // Messaging module (InMemory SQL Server stand-in + SignalR)
+            services.AddDbContext<MessagingDbContext>(options => options.UseInMemoryDatabase($"Messaging_{_inMemoryPrefix}"));
+            services.AddSingleton<IMessagingRateLimiter, MessagingRateLimiter>();
+            services.AddScoped<MessagingManager>();
+            services.AddScoped<IMessagingApi>(sp => sp.GetRequiredService<MessagingManager>());
+            services.AddScoped<IHostResponseStatsProvider, MessagingHostResponseStatsProvider>();
+            services.AddScoped<IConversationThreadResolver, MessagingThreadResolver>();
+            services.AddSingleton<ISignalRMetrics, PrometheusSignalRMetrics>();
+
+            // Analytics module (InMemory SQL Server stand-in)
+            services.AddDbContext<AnalyticsDbContext>(options => options.UseInMemoryDatabase($"Analytics_{_inMemoryPrefix}"));
+            services.AddSingleton<IAnalyticsCache, MemoryAnalyticsCache>();
+            services.AddScoped<AnalyticsManager>();
+            services.AddScoped<IAnalyticsApi>(sp => sp.GetRequiredService<AnalyticsManager>());
 
             services.AddDbContext<BookingDbContext>(options =>
                 options.UseNpgsql(
@@ -173,7 +223,11 @@ public sealed class StayFlowApiFactory : WebApplicationFactory<Program>
             services.AddScoped<IBookingApi, BookingFacade>();
             services.AddScoped<IBookingPaymentSeam>(sp => sp.GetRequiredService<BookingManager>());
             services.AddScoped<IListingBookingInfoProvider, BookingInfoProvider>();
-            services.AddScoped<IConversationThreadResolver, NullConversationThreadResolver>();
+            services.AddScoped<BookingCrossModuleSeams>();
+            services.AddScoped<IBookingAvailabilitySeam>(sp => sp.GetRequiredService<BookingCrossModuleSeams>());
+            services.AddScoped<IBookingReviewSeam>(sp => sp.GetRequiredService<BookingCrossModuleSeams>());
+            services.AddScoped<IMessagingBookingSeam>(sp => sp.GetRequiredService<BookingCrossModuleSeams>());
+            services.AddScoped<IHostUpcomingCheckInsProvider>(sp => sp.GetRequiredService<BookingCrossModuleSeams>());
             services.AddSingleton<IBookingMetrics, PrometheusBookingMetrics>();
 
             // Notifications module
@@ -182,7 +236,7 @@ public sealed class StayFlowApiFactory : WebApplicationFactory<Program>
             services.AddSingleton<INotificationQueue, InMemoryNotificationQueue>();
             services.AddSingleton<INotificationDeliveryLog, InMemoryNotificationDeliveryLog>();
             services.AddScoped<IUserEmailProvider, UsersEmailProviderAdapter>();
-            services.AddSingleton<IRealtimeNotificationPusher, NoOpRealtimeNotificationPusher>();
+            services.AddScoped<IRealtimeNotificationPusher, SignalRNotificationPusherAdapter>();
             services.AddScoped<INotificationRepository, NotificationRepository>();
             services.AddScoped<NotificationsManager>();
             services.AddScoped<INotificationsApi>(sp => sp.GetRequiredService<NotificationsManager>());
@@ -211,6 +265,10 @@ public sealed class StayFlowApiFactory : WebApplicationFactory<Program>
                 cfg.RegisterServicesFromAssembly(typeof(ListingsDbContext).Assembly);
                 cfg.RegisterServicesFromAssembly(typeof(BookingDbContext).Assembly);
                 cfg.RegisterServicesFromAssembly(typeof(PaymentsDbContext).Assembly);
+                cfg.RegisterServicesFromAssembly(typeof(SearchDbContext).Assembly);
+                cfg.RegisterServicesFromAssembly(typeof(ReviewsDbContext).Assembly);
+                cfg.RegisterServicesFromAssembly(typeof(MessagingDbContext).Assembly);
+                cfg.RegisterServicesFromAssembly(typeof(AnalyticsDbContext).Assembly);
             });
             services.AddSingleton(Otps);
             services.AddScoped<INotificationHandler<OtpRequested>, OtpCaptureHandler>();

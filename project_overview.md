@@ -1,20 +1,20 @@
 # StayFlow — Living Project Overview
 
-> **Last Updated:** Phase 5 (Payments & Escrow Module: Checkout, Stripe Webhooks, Double-Entry Ledger, State Machine, Payouts, Disputes)  
+> **Last Updated:** Phase 6 (Discovery & Engagement: Search, Reviews, Messaging, Analytics — All 11 Modules Complete)  
 > **Architecture:** ASP.NET Core 10 Modular Monolith (`net10.0`)  
-> **Branch:** `feat/payments-escrow`
+> **Branch:** `feat/discovery-engagement`
 
 ---
 
 ## 1. Purpose & High-Level Architecture
 
-**StayFlow** is a production-grade stays marketplace backend built as an **ASP.NET Core 10 modular monolith**. All domain modules run in a single deployable host (`StayFlow.Api`) with strict module boundaries enforced at compile/test time via **NetArchTest** (`StayFlow.ArchitectureTests`).
+**StayFlow** is a production-grade stays marketplace backend built as an **ASP.NET Core 10 modular monolith**. All 11 domain modules run in a single deployable host (`StayFlow.Api`) with strict module boundaries enforced at compile/test time via **NetArchTest** (`StayFlow.ArchitectureTests`).
 
 ### Architectural Rules
 - **Strict Module Isolation:** Each module owns its own `DbContext` and database schema. Modules never query another module's tables directly and never reference each other or `StayFlow.Api`. Cross-module communication happens exclusively through public `I{Module}Api` interfaces, SharedKernel seam interfaces, or domain events (`MediatR` / Transactional Outbox).
 - **Dual-Database Split:**
-  - **PostgreSQL 16 + PostGIS (`postgis/postgis:16-3.4`)** — `infra` (Outbox & Idempotency), `listings` (PostGIS `geography(Point, 4326)` + GIST index), `booking` (`bookings`, `booking_status_history`, `calendar_entries` + `btree_gist` exclusion constraint), and upcoming `search` schemas.
-  - **SQL Server** — `auth`, `users`, `media`, `notifications`, and `payments` schemas, plus upcoming `reviews`, `messaging`, and `analytics` schemas.
+  - **PostgreSQL 16 + PostGIS (`postgis/postgis:16-3.4`)** — `infra` (Outbox & Idempotency), `listings` (PostGIS `geography(Point, 4326)` + GIST index), `booking` (`bookings`, `booking_status_history`, `calendar_entries` + `btree_gist` exclusion constraint), and `search` (`listing_index` with GIST + GIN + B-tree indexes, `places`).
+  - **SQL Server** — `auth`, `users`, `media`, `notifications`, `payments`, `reviews`, `messaging`, and `analytics` schemas.
 - **Cross-Cutting Conventions:**
   - `snake_case` JSON serialization (`JsonNamingPolicy.SnakeCaseLower`) across controllers and minimal APIs.
   - RFC 7807 `ProblemDetails` with `trace_id` and `correlation_id` (`X-Request-Id`), zero stack traces outside Development.
@@ -30,7 +30,8 @@
 |---|---|
 | Runtime / Framework | .NET 10 (`net10.0`), ASP.NET Core 10 |
 | Databases | PostgreSQL 16 + PostGIS (`Npgsql.EntityFrameworkCore.PostgreSQL`, NetTopologySuite), SQL Server (`Microsoft.EntityFrameworkCore.SqlServer`) |
-| Caching & Distributed Locking | Redis (`StackExchange.Redis`), `IMemoryCache` for short-lived profile/listing/amenity caches |
+| Caching, Backplane & Locking | Redis (`StackExchange.Redis`, `Microsoft.AspNetCore.SignalR.StackExchangeRedis`), `IMemoryCache` |
+| Real-Time | SignalR (`/hubs/chat`, JWT `access_token` query string auth, per-user groups) |
 | Object Storage & Imaging | MinIO (`Minio` SDK), `SkiaSharp` (resizing & EXIF/GPS stripping) |
 | Email & Payments | MailKit (`MailKit` SMTP), Stripe-compatible `IPaymentGateway` / HMAC-SHA256 webhook verifier / `IRefundProcessor` / `IPayoutProvider` seams |
 | Background Jobs | Hangfire (`Hangfire.AspNetCore`, `Hangfire.PostgreSql`, `Hangfire.SqlServer`, `Hangfire.InMemory` in `Testing`) |
@@ -51,7 +52,7 @@ StayFlow.sln
 ├── xunit.runner.json
 ├── src/
 │   ├── StayFlow.SharedKernel/        # Domain primitives, Money, Outbox, Idempotency contracts, Events, Cross-module seams
-│   ├── StayFlow.Api/                 # ASP.NET Core host, InfraDbContext, IdempotencyMiddleware, OTel, Hangfire, Prometheus metrics, adapters
+│   ├── StayFlow.Api/                 # ASP.NET Core host, InfraDbContext, IdempotencyMiddleware, OTel, Hangfire, SignalR hub, adapters
 │   └── Modules/
 │       ├── Auth/                     # auth schema (SQL Server)
 │       ├── Users/                    # users schema (SQL Server)
@@ -59,56 +60,61 @@ StayFlow.sln
 │       ├── Notifications/            # notifications schema (SQL Server + MailKit + Hangfire)
 │       ├── Listings/                 # listings schema (PostgreSQL + PostGIS)
 │       ├── Booking/                  # booking schema (PostgreSQL + btree_gist)
-│       └── Payments/                 # payments schema (SQL Server)
+│       ├── Payments/                 # payments schema (SQL Server)
+│       ├── Search/                   # search schema (PostgreSQL + PostGIS)
+│       ├── Reviews/                  # reviews schema (SQL Server)
+│       ├── Messaging/                # messaging schema (SQL Server + SignalR + Redis)
+│       └── Analytics/                # analytics schema (SQL Server)
 └── tests/
-    ├── StayFlow.ArchitectureTests/   # NetArchTest module isolation & public API seam rules (7 modules)
-    ├── StayFlow.UnitTests/           # 268 unit tests across SharedKernel, Api, Auth, Users, Media, Notifications, Listings, Booking, Payments
-    └── StayFlow.IntegrationTests/    # PostGIS (postgis/postgis:16-3.4) Testcontainers, 50-way booking concurrency & payments tests
+    ├── StayFlow.ArchitectureTests/   # NetArchTest module isolation & public API seam rules (all 11 modules)
+    ├── StayFlow.UnitTests/           # 277 unit tests across SharedKernel, Api, and all 11 modules
+    └── StayFlow.IntegrationTests/    # PostGIS (postgis/postgis:16-3.4) Testcontainers, 50-way concurrency, payments & search tests
 ```
 
 ---
 
-## 4. Implemented Modules & Components
+## 4. Implemented Modules & Components (All 11 Modules Complete)
 
 ### Foundation (`StayFlow.SharedKernel` & `StayFlow.Api` — Phase 1)
-- `Entity<TId>`, `AggregateRoot<TId>`, `ValueObject`, `Money`, `Result`/`Error`, `Guard`, `PagedResult<T>`, `CorrelationIdMiddleware`, `ValidationBehavior<,>`, Transactional Outbox (`OutboxMessage`, `OutboxProcessor` with dead-letter & admin replay), `[RequiresIdempotency]` + `IdempotencyMiddleware`, OpenTelemetry, Serilog, `/metrics` (`PrometheusBookingMetrics`, `PrometheusEscrowMetrics`), `/health`, `/ready`, Hangfire, and cross-module adapters.
+- `Entity<TId>`, `AggregateRoot<TId>`, `ValueObject`, `Money`, `Result`/`Error`, `Guard`, `PagedResult<T>`, `CorrelationIdMiddleware`, `ValidationBehavior<,>`, Transactional Outbox (`OutboxMessage`, `OutboxProcessor` with dead-letter & admin replay), `[RequiresIdempotency]` + `IdempotencyMiddleware`, OpenTelemetry, Serilog, `/metrics` (`PrometheusBookingMetrics`, `PrometheusEscrowMetrics`, `PrometheusSearchMetrics`, `PrometheusSignalRMetrics`), `/health`, `/ready`, Hangfire, and cross-module adapters (`UsersEmailProviderAdapter`, `MediaListingPhotosProvider`, `UsersHostSummaryProvider`, `SignalRNotificationPusherAdapter`).
 
-### Auth, Users, Media & Notifications (Phase 2)
-- **Auth (`auth` schema):** `guest`/`host`/`admin` roles, OTP verification, refresh token rotation + reuse revocation, password reset, `POST /api/users/me/become-host`.
-- **Users (`users` schema):** `GET/PUT /api/users/me` (30s cache), `HostProfile` (`PUT /api/hosts/me`, `GET /api/hosts/{id}` 5m cache), verification stub, payout-method stub (`FakePayoutProvider`, `UsersHostPayoutMethodReader`), admin user management + `UserStatusChanged`.
-- **Media (`media` schema):** `FileValidator`, `SkiaImageProcessor` (400px/1024px/1920px JPEG variants with EXIF/GPS stripped), `MinioObjectStorage`, listing photo gallery (`POST/PUT/DELETE /api/host/listings/{id}/photos*`).
-- **Notifications (`notifications` schema):** `MailKitEmailSender`, `HangfireNotificationQueue` + `NotificationEmailJob`, `IRealtimeNotificationPusher` seam, 14 MediatR handlers, `GET/PUT /api/notifications*` and `/api/users/me/notification-settings`.
+### Core Modules (Phase 2)
+- **Auth (`auth`):** `guest`/`host`/`admin` roles, OTP verification, refresh token rotation + reuse revocation, password reset, `POST /api/users/me/become-host`.
+- **Users (`users`):** `GET/PUT /api/users/me` (30s cache), `HostProfile` (`PUT /api/hosts/me`, `GET /api/hosts/{id}` 5m cache), verification stub, payout-method stub (`FakePayoutProvider`, `UsersHostPayoutMethodReader`), admin user management.
+- **Media (`media`):** `FileValidator`, `SkiaImageProcessor` (400px/1024px/1920px JPEG variants with EXIF/GPS stripped), `MinioObjectStorage`, `POST /api/media/images`, listing photo gallery (`POST/PUT/DELETE /api/host/listings/{id}/photos*`).
+- **Notifications (`notifications`):** `MailKitEmailSender`, `HangfireNotificationQueue` + `NotificationEmailJob` (3 retries with backoff), `SignalRNotificationPusherAdapter`, 14 MediatR handlers, `GET/PUT /api/notifications*` and `/api/users/me/notification-settings`.
 
-### Listings & Booking Modules (Phases 3 & 4)
-- **Listings (`listings` schema):** PostGIS `geography(Point, 4326)` + GIST index, 20 seeded `Amenity` items, `WishlistItem`, `ListingOwnerRequirement`, `ApproximateLocationCalculator`, publish checklist, soft delete protection.
-- **Booking (`booking` schema):** `CalendarEntry` + `btree_gist` exclusion constraint `no_overlapping_entries` (`23P01` -> `409`), `PricingCalculator` + `IPricingStrategy`, `BookingStateMachine` + `BookingStatusHistory`, `CancellationPolicyCalculator`, `PaymentSucceededHandler` (with late-payment calendar reacquisition & `PaymentRefundRequested`), `BookingLifecycleJobs`, `IBookingPaymentSeam` (checkout snapshot, hold extension, check-in window).
+### Marketplace & Money Path (Phases 3, 4 & 5)
+- **Listings (`listings`):** PostGIS `geography(Point, 4326)` + GIST index, 20 seeded `Amenity` items, `WishlistItem`, `ListingOwnerRequirement`, `ApproximateLocationCalculator`, publish checklist, soft delete protection, `ListingsSearchSource`.
+- **Booking (`booking`):** `CalendarEntry` + `btree_gist` exclusion constraint `no_overlapping_entries` (`23P01` -> `409`), `PricingCalculator` + `IPricingStrategy`, `BookingStateMachine` + `BookingStatusHistory`, `CancellationPolicyCalculator`, `PaymentSucceededHandler`, `BookingLifecycleJobs`, `BookingCrossModuleSeams`.
+- **Payments (`payments`):** `Payment` (`row_version`), append-only zero-sum `EscrowLedgerEntry` (`(payment_id, entry_type, source_event_id)` unique index), `PaymentStateMachine`, `POST /api/payments/checkout`, `POST /api/payments/webhook` (HMAC-SHA256 + `event_id` dedupe + outbox), `PaymentsLifecycleJobs` (escrow release + weekly payouts), host earnings/transactions/payouts, and disputes (`POST /api/bookings/{id}/report-issue`, `GET /api/admin/disputes`, `POST /api/admin/disputes/{id}/resolve`).
 
-### Payments & Escrow Module (`src/Modules/Payments`, `payments` schema — SQL Server — Phase 5)
-- **Entities (`InitialPayments` migration):** `Payment` (with SQL Server `row_version` optimistic concurrency), `EscrowLedgerEntry` (insert-only with unique index on `(payment_id, entry_type, source_event_id)`), `Refund`, `HostPayout`, `Dispute`, `WebhookEvent`.
-- **Append-Only Double-Entry Escrow Ledger (`EscrowLedgerFactory`):**
-  - Accounts: `GuestFundsHeld`, `HostPayablePending`, `HostPayableAvailable`, `PlatformRevenue`, `RefundsPayable`.
-  - Every payment's ledger entries mathematically sum to `0` across accounts at every step (capture, partial/full refund allocation & disbursement, escrow release, payout). Host earnings are always computed directly from ledger sums.
-- **Payment State Machine (`PaymentStateMachine`):**
-  - States: `pending` -> `held` -> `release_scheduled` -> `released` -> `paid_out`, plus `on_hold`, `partially_refunded`, `refunded`, `failed` (`409 invalid_transition` on invalid/terminal changes).
-- **Checkout & Stripe Webhook:**
-  - `POST /api/payments/checkout`: reads `IBookingPaymentSeam` (`403` wrong guest, `409` expired/invalid), extends hold, creates/reuses PaymentIntent using `booking_id` idempotency key.
-  - `POST /api/payments/webhook`: verifies HMAC-SHA256 `Stripe-Signature` (`400` on invalid), deduplicates `event_id` (`200 duplicate=true`), handles `payment_intent.succeeded` (enqueues `PaymentSucceeded` via outbox), `payment_intent.payment_failed`, and `charge.refunded` (enqueues `PaymentRefunded` via outbox).
-- **Escrow Release, Host Earnings, Payouts & Disputes:**
-  - `BookingCheckedInHandler` schedules release at `check_in + 24 hours`.
-  - `PaymentsLifecycleJobs`: `payments-release-due-escrows` (every 15m; skips open disputes, sets `escrow_release_lag_seconds`, publishes `EscrowReleased`) and `payments-weekly-payouts` (weekly Sunday 03:00 UTC; checks `IHostPayoutMethodReader`, calls `IPayoutProvider.PayoutAsync`, alerts after 3 failures).
-  - `BookingCancelledHandler` & `PaymentRefundRequestedHandler` process refunds via `IRefundProcessor` and write balanced reversing ledger entries.
-  - Endpoints: `GET /api/host/earnings`, `GET /api/host/earnings/transactions`, `GET /api/host/payouts`, `POST /api/bookings/{id}/report-issue` (within 24h of check-in -> moves payment `on_hold`), `GET /api/admin/disputes`, `POST /api/admin/disputes/{id}/resolve` (`release`, `refund_full`, `refund_partial`).
+### Discovery & Engagement (Phase 6)
+- **Search (`search`, PostgreSQL + PostGIS):**
+  - `ListingIndexEntry` (`search.listing_index`) with GIST on `location`, GIN on `amenity_ids`, B-tree on `base_price` and `avg_rating`, plus seeded `places` table (`IGeocodingService` + 24h cache).
+  - Synced via MediatR handlers (`ListingPublished`, `ListingUpdated`, `ListingUnpublished`, `ReviewPublished`, `ListingPricingUpdated`, `ListingBookingSettingsUpdated`) + `POST /api/admin/search/reindex`.
+  - `GET /api/search/listings` (radius `ST_DWithin` OR viewport `ST_MakeEnvelope`, excludes overlapping dates via `IBookingAvailabilitySeam`, keyset cursor pagination, approximate coordinates, `total_price` computed for page only, records `search_query_duration_seconds`).
+  - `GET /api/search/map-pins` (capped at 500 with zoom grid clustering) and `GET /api/places/suggest?q=`.
+- **Reviews (`reviews`, SQL Server):**
+  - Double-blind `Review` (`submitted` until both guest & host submit or 14 days elapse), `ListingRatingAggregate` (incremental + recompute on moderation), `ReviewReport`, daily Hangfire job `reviews-publish-expired` (`02:00 UTC`), `ReviewsListingRatingsProvider : IListingRatingsProvider`.
+  - Endpoints: `POST /api/bookings/{id}/reviews`, `GET /api/listings/{id}/reviews`, `GET /api/hosts/{id}/reviews`, `POST /api/reviews/{id}/response`, `POST /api/reviews/{id}/report`, `PUT /api/admin/reviews/{id}/status`.
+- **Messaging (`messaging`, SQL Server + SignalR + Redis backplane):**
+  - `Conversation` (unique `(guest_id, host_id, listing_id)`) & `ChatMessage` (idempotent on `(conversation_id, client_message_id)`), `ContactInfoMasker` (pre-booking email/phone masking via `IMessagingBookingSeam`), `MessagingRateLimiter` (20 msgs / 10s), `ChatHub` (`/hubs/chat`, `access_token` query auth, `user:{id}` groups, tracks `signalr_active_connections`), `MessagingHostResponseStatsProvider`, `MessagingThreadResolver`, and `SignalRNotificationPusherAdapter` (`NotificationReceived`).
+  - REST endpoints: `POST/GET /api/conversations`, `GET /api/conversations/{id}/messages?before=&after=&limit=`.
+- **Analytics (`analytics`, SQL Server):**
+  - Event-driven read models (`DailyBookingMetric`, `ListingAnalyticsMetric`, `BookingProjectionRecord`) updated idempotently from `ListingPublished`, `ListingUnpublished`, `BookingConfirmed`, `BookingCancelled`, `BookingCompleted`, `EscrowReleased` with 5-minute `IAnalyticsCache`.
+  - Endpoints: `GET /api/host/analytics/overview`, `GET /api/host/listings/{id}/analytics` (`403` non-owner), `GET /api/admin/analytics` (`403` non-admin).
 
 ---
 
-## 5. Planned Modules & Status
+## 5. Module Status Summary
 
 | Module | Database | Status |
 |---|---|---|
 | Foundation (`SharedKernel`, `Api`, Test Suites) | PostgreSQL (`infra`) + Dual-DB Ready | **Completed (Phase 1)** |
 | `Auth`, `Users`, `Media`, `Notifications` | SQL Server + MinIO + MailKit/Hangfire | **Completed (Phase 2)** |
 | `Listings` | PostgreSQL + PostGIS (`listings`) | **Completed (Phase 3)** |
-| `Booking` (Calendar, Pricing & Booking Engine) | PostgreSQL (`booking`) | **Completed (Phases 3 & 4)** |
-| `Payments` (Checkout, Webhook, Escrow Ledger, Payouts, Disputes) | SQL Server (`payments`) | **Completed (Phase 5)** |
-| `Search` (PostGIS Radius/Viewport, Cursor Pagination, Map Pins) | PostgreSQL + PostGIS (`search`) | Planned (Phase 6) |
-| `Reviews`, `Messaging` (SignalR), `Analytics` | SQL Server | Planned (Phase 6) |
+| `Booking` | PostgreSQL (`booking` + `btree_gist`) | **Completed (Phases 3 & 4)** |
+| `Payments` | SQL Server (`payments`) | **Completed (Phase 5)** |
+| `Search`, `Reviews`, `Messaging`, `Analytics` | PostGIS (`search`) + SQL Server + SignalR/Redis | **Completed (Phase 6)** |
+| Seeder, Final Logging Pass & SRS Docs | `tools/StayFlow.Seeder` + `docs/` | Deferred (Phase 7) |
