@@ -1,8 +1,8 @@
 # StayFlow — Living Project Overview
 
-> **Last Updated:** Phase 6 (Discovery & Engagement: Search, Reviews, Messaging, Analytics — All 11 Modules Complete)  
+> **Last Updated:** Phase 6 + SignalR Redis startup resilience (`fix/signalr-redis-startup`)  
 > **Architecture:** ASP.NET Core 10 Modular Monolith (`net10.0`)  
-> **Branch:** `feat/discovery-engagement`
+> **Branch:** `fix/signalr-redis-startup`
 
 ---
 
@@ -100,6 +100,7 @@ StayFlow.sln
   - Endpoints: `POST /api/bookings/{id}/reviews`, `GET /api/listings/{id}/reviews`, `GET /api/hosts/{id}/reviews`, `POST /api/reviews/{id}/response`, `POST /api/reviews/{id}/report`, `PUT /api/admin/reviews/{id}/status`.
 - **Messaging (`messaging`, SQL Server + SignalR + Redis backplane):**
   - `Conversation` (unique `(guest_id, host_id, listing_id)`) & `ChatMessage` (idempotent on `(conversation_id, client_message_id)`), `ContactInfoMasker` (pre-booking email/phone masking via `IMessagingBookingSeam`), `MessagingRateLimiter` (20 msgs / 10s), `ChatHub` (`/hubs/chat`, `access_token` query auth, `user:{id}` groups, tracks `signalr_active_connections`), `MessagingHostResponseStatsProvider`, `MessagingThreadResolver`, and `SignalRNotificationPusherAdapter` (`NotificationReceived`).
+  - SignalR Redis backplane (`AddStackExchangeRedis` in `MessagingServiceCollectionExtensions`) sets `AbortOnConnectFail = false` when `ConnectionStrings:Redis` is configured, while `appsettings.Development.json` sets `ConnectionStrings:Redis` to `""` so local development falls back cleanly to in-memory SignalR when Redis is not running.
   - REST endpoints: `POST/GET /api/conversations`, `GET /api/conversations/{id}/messages?before=&after=&limit=`.
 - **Analytics (`analytics`, SQL Server):**
   - Event-driven read models (`DailyBookingMetric`, `ListingAnalyticsMetric`, `BookingProjectionRecord`) updated idempotently from `ListingPublished`, `ListingUnpublished`, `BookingConfirmed`, `BookingCancelled`, `BookingCompleted`, `EscrowReleased` with 5-minute `IAnalyticsCache`.
