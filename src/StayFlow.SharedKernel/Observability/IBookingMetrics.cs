@@ -29,3 +29,27 @@ public sealed class NullEscrowMetrics : IEscrowMetrics
     {
     }
 }
+
+public interface ISearchMetrics
+{
+    void RecordSearchDuration(double seconds);
+}
+
+public sealed class NullSearchMetrics : ISearchMetrics
+{
+    public void RecordSearchDuration(double seconds)
+    {
+    }
+}
+
+public interface ISignalRMetrics
+{
+    void ConnectionOpened();
+    void ConnectionClosed();
+}
+
+public sealed class NullSignalRMetrics : ISignalRMetrics
+{
+    public void ConnectionOpened() { }
+    public void ConnectionClosed() { }
+}
