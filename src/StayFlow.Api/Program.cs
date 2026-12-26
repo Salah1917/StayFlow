@@ -30,6 +30,8 @@ using StayFlow.Api.Infrastructure.Observability;
 using StayFlow.Api.Infrastructure.Outbox;
 using StayFlow.Api.Infrastructure.Persistence;
 using StayFlow.Api.Infrastructure.RateLimiting;
+using StayFlow.Modules.Analytics;
+using StayFlow.Modules.Analytics.Services;
 using StayFlow.Modules.Auth;
 using StayFlow.Modules.Auth.Services;
 using StayFlow.Modules.Booking;
@@ -38,10 +40,17 @@ using StayFlow.Modules.Listings;
 using StayFlow.Modules.Listings.Services;
 using StayFlow.Modules.Media;
 using StayFlow.Modules.Media.Services;
+using StayFlow.Modules.Messaging;
+using StayFlow.Modules.Messaging.Hubs;
+using StayFlow.Modules.Messaging.Services;
 using StayFlow.Modules.Notifications;
 using StayFlow.Modules.Notifications.Services;
 using StayFlow.Modules.Payments;
 using StayFlow.Modules.Payments.Services;
+using StayFlow.Modules.Reviews;
+using StayFlow.Modules.Reviews.Services;
+using StayFlow.Modules.Search;
+using StayFlow.Modules.Search.Services;
 using StayFlow.Modules.Users;
 using StayFlow.Modules.Users.Services;
 using StayFlow.SharedKernel.Behaviors;
@@ -128,6 +137,10 @@ builder.Services.AddControllers()
     .AddApplicationPart(typeof(ListingsManager).Assembly)
     .AddApplicationPart(typeof(CalendarAndPricingManager).Assembly)
     .AddApplicationPart(typeof(PaymentsManager).Assembly)
+    .AddApplicationPart(typeof(SearchManager).Assembly)
+    .AddApplicationPart(typeof(ReviewsManager).Assembly)
+    .AddApplicationPart(typeof(MessagingManager).Assembly)
+    .AddApplicationPart(typeof(AnalyticsManager).Assembly)
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
@@ -181,11 +194,18 @@ if (!builder.Environment.IsEnvironment("Testing"))
     builder.Services.AddListingsModule(builder.Configuration);
     builder.Services.AddBookingModule(builder.Configuration);
     builder.Services.AddPaymentsModule(builder.Configuration);
+    builder.Services.AddSearchModule(builder.Configuration);
+    builder.Services.AddReviewsModule(builder.Configuration);
+    builder.Services.AddMessagingModule(builder.Configuration);
+    builder.Services.AddAnalyticsModule(builder.Configuration);
     builder.Services.AddScoped<IUserEmailProvider, UsersEmailProviderAdapter>();
     builder.Services.AddScoped<IListingPhotosProvider, MediaListingPhotosProvider>();
     builder.Services.AddScoped<IHostSummaryProvider, UsersHostSummaryProvider>();
+    builder.Services.AddScoped<IRealtimeNotificationPusher, SignalRNotificationPusherAdapter>();
     builder.Services.AddSingleton<IBookingMetrics, PrometheusBookingMetrics>();
     builder.Services.AddSingleton<IEscrowMetrics, PrometheusEscrowMetrics>();
+    builder.Services.AddSingleton<ISearchMetrics, PrometheusSearchMetrics>();
+    builder.Services.AddSingleton<ISignalRMetrics, PrometheusSignalRMetrics>();
 
     if (!string.IsNullOrWhiteSpace(postgresConnection))
     {
@@ -292,12 +312,25 @@ if (!builder.Environment.IsEnvironment("Testing"))
                 ValidateLifetime = true,
                 ClockSkew = TimeSpan.FromSeconds(30)
             };
+            bearerOptions.Events = new JwtBearerEvents
+            {
+                OnMessageReceived = context =>
+                {
+                    var accessToken = context.Request.Query["access_token"];
+                    if (!string.IsNullOrEmpty(accessToken) && context.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                    {
+                        context.Token = accessToken;
+                    }
+                    return Task.CompletedTask;
+                }
+            };
         });
 }
 else
 {
     builder.Services.AddSingleton<IIdempotencyLock, InMemoryIdempotencyLock>();
     builder.Services.AddHangfire(cfg => cfg.UseInMemoryStorage());
+    builder.Services.AddSignalR();
 }
 
 builder.Services.AddStayFlowAuthorization();
@@ -363,6 +396,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapControllers();
+app.MapHub<ChatHub>("/hubs/chat");
 
 if (!app.Environment.IsEnvironment("Testing") && app.Configuration.GetValue("Hangfire:Enabled", true))
 {
@@ -397,6 +431,10 @@ if (!app.Environment.IsEnvironment("Testing") && app.Configuration.GetValue("Han
         "payments-weekly-payouts",
         jobs => jobs.RunWeeklyPayoutsAsync(CancellationToken.None),
         "0 3 * * 0");
+    recurringJobs?.AddOrUpdate<ReviewsLifecycleJobs>(
+        "reviews-publish-expired",
+        jobs => jobs.PublishExpiredReviewsAsync(CancellationToken.None),
+        "0 2 * * *");
 }
 
 app.MapGet("/", () => Results.Ok(new { service = "StayFlow API", status = "ok" }));
