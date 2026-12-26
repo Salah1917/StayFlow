@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using StayFlow.Modules.Analytics.Data;
 using StayFlow.Modules.Analytics.Domain;
 using StayFlow.Modules.Analytics.Services;
@@ -11,7 +12,8 @@ namespace StayFlow.Modules.Analytics.Handlers;
 public sealed class AnalyticsProjectionHandlers(
     AnalyticsDbContext db,
     IListingLookupProvider listingLookup,
-    IAnalyticsCache cache) :
+    IAnalyticsCache cache,
+    ILogger<AnalyticsProjectionHandlers> logger) :
     INotificationHandler<ListingPublished>,
     INotificationHandler<ListingUnpublished>,
     INotificationHandler<BookingConfirmed>,
@@ -44,6 +46,10 @@ public sealed class AnalyticsProjectionHandlers(
 
         await db.SaveChangesAsync(cancellationToken);
         cache.Remove(AnalyticsManager.AdminAnalyticsCacheKey);
+        logger.LogInformation(
+            "Projected ListingPublished for listing {ListingId} (host={HostId})",
+            notification.ListingId,
+            notification.HostId);
     }
 
     public async Task Handle(ListingUnpublished notification, CancellationToken cancellationToken)
@@ -54,6 +60,7 @@ public sealed class AnalyticsProjectionHandlers(
             metric.SetActive(false, null, null, notification.OccurredAt);
             await db.SaveChangesAsync(cancellationToken);
             cache.Remove(AnalyticsManager.AdminAnalyticsCacheKey);
+            logger.LogInformation("Projected ListingUnpublished for listing {ListingId}", notification.ListingId);
         }
     }
 
@@ -61,6 +68,7 @@ public sealed class AnalyticsProjectionHandlers(
     {
         if (await db.BookingProjections.AnyAsync(b => b.Id == notification.BookingId, cancellationToken))
         {
+            logger.LogDebug("Skipped duplicate BookingConfirmed projection for booking {BookingId}", notification.BookingId);
             return;
         }
 
@@ -91,6 +99,13 @@ public sealed class AnalyticsProjectionHandlers(
 
         await db.SaveChangesAsync(cancellationToken);
         cache.Remove(AnalyticsManager.AdminAnalyticsCacheKey);
+        logger.LogInformation(
+            "Projected BookingConfirmed for booking {BookingId} (listing={ListingId}, nights={Nights}, gross={GrossAmount} {Currency})",
+            notification.BookingId,
+            notification.ListingId,
+            nights,
+            notification.TotalAmount,
+            notification.Currency);
     }
 
     public async Task Handle(BookingCancelled notification, CancellationToken cancellationToken)
@@ -113,6 +128,12 @@ public sealed class AnalyticsProjectionHandlers(
 
         await db.SaveChangesAsync(cancellationToken);
         cache.Remove(AnalyticsManager.AdminAnalyticsCacheKey);
+        logger.LogInformation(
+            "Projected BookingCancelled for booking {BookingId} (listing={ListingId}, refund={RefundAmount} {Currency})",
+            notification.BookingId,
+            notification.ListingId,
+            notification.RefundAmount,
+            notification.Currency);
     }
 
     public async Task Handle(BookingCompleted notification, CancellationToken cancellationToken)
@@ -135,6 +156,10 @@ public sealed class AnalyticsProjectionHandlers(
 
         await db.SaveChangesAsync(cancellationToken);
         cache.Remove(AnalyticsManager.AdminAnalyticsCacheKey);
+        logger.LogInformation(
+            "Projected BookingCompleted for booking {BookingId} (listing={ListingId})",
+            notification.BookingId,
+            notification.ListingId);
     }
 
     public async Task Handle(EscrowReleased notification, CancellationToken cancellationToken)
@@ -152,11 +177,17 @@ public sealed class AnalyticsProjectionHandlers(
         listingMetric?.RecordEscrowReleased(notification.HostPayoutAmount, notification.OccurredAt);
 
         var daily = await EnsureDailyAsync(
-            dateKey, projection.ListingId, projection.HostId, projection.City, notification.Currency, notification.OccurredAt, cancellationToken);
+            dateKey, projection.ListingId, projection.HostId, projection.City, projection.Currency, notification.OccurredAt, cancellationToken);
         daily.RecordEscrowReleased(notification.HostPayoutAmount, notification.OccurredAt);
 
         await db.SaveChangesAsync(cancellationToken);
         cache.Remove(AnalyticsManager.AdminAnalyticsCacheKey);
+        logger.LogInformation(
+            "Projected EscrowReleased for booking {BookingId} (payment={PaymentId}, host_payout={HostPayoutAmount} {Currency})",
+            notification.BookingId,
+            notification.PaymentId,
+            notification.HostPayoutAmount,
+            notification.Currency);
     }
 
     private async Task<ListingAnalyticsMetric> EnsureListingMetricAsync(

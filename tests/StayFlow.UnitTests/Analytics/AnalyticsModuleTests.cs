@@ -39,7 +39,7 @@ public sealed class AnalyticsModuleTests
             .Returns([new UpcomingCheckInSummary(booking1, listingId, Guid.NewGuid(), new DateOnly(2027, 1, 5), new DateOnly(2027, 1, 10), "CONF12345678")]);
 
         var (manager, db, cache) = CreateManager(listingLookup, responseStats, upcoming);
-        var projector = new AnalyticsProjectionHandlers(db, listingLookup, cache);
+        var projector = new AnalyticsProjectionHandlers(db, listingLookup, cache, NullLogger<AnalyticsProjectionHandlers>.Instance);
 
         await projector.Handle(new ListingPublished(listingId, hostId, "Nile Loft", "nile-loft", BaseNow), CancellationToken.None);
 
