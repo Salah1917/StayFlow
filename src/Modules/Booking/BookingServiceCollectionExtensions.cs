@@ -13,6 +13,8 @@ using StayFlow.SharedKernel.Listings;
 using StayFlow.SharedKernel.Messaging;
 using StayFlow.SharedKernel.Observability;
 using StayFlow.SharedKernel.Outbox;
+using StayFlow.SharedKernel.Reviews;
+using StayFlow.SharedKernel.Search;
 
 namespace StayFlow.Modules.Booking;
 
@@ -45,6 +47,11 @@ public static class BookingServiceCollectionExtensions
         services.AddScoped<IBookingApi, BookingFacade>();
         services.AddScoped<IBookingPaymentSeam>(provider => provider.GetRequiredService<BookingManager>());
         services.AddScoped<IListingBookingInfoProvider, BookingInfoProvider>();
+        services.AddScoped<BookingCrossModuleSeams>();
+        services.AddScoped<IBookingAvailabilitySeam>(p => p.GetRequiredService<BookingCrossModuleSeams>());
+        services.AddScoped<IBookingReviewSeam>(p => p.GetRequiredService<BookingCrossModuleSeams>());
+        services.AddScoped<IMessagingBookingSeam>(p => p.GetRequiredService<BookingCrossModuleSeams>());
+        services.AddScoped<IHostUpcomingCheckInsProvider>(p => p.GetRequiredService<BookingCrossModuleSeams>());
 
         services.TryAddScoped<IListingLookupProvider, DefaultListingLookupStub>();
         services.TryAddScoped<IUserProfileSnapshotProvider, NullUserProfileSnapshotProvider>();
