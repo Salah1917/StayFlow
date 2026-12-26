@@ -17,6 +17,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using StayFlow.Api.Infrastructure.Listings;
 using StayFlow.Api.Infrastructure.Notifications;
+using StayFlow.Api.Infrastructure.Observability;
 using StayFlow.Api.Infrastructure.Persistence;
 using StayFlow.Modules.Auth;
 using StayFlow.Modules.Auth.Data;
@@ -24,6 +25,7 @@ using StayFlow.Modules.Auth.Events;
 using StayFlow.Modules.Auth.Security;
 using StayFlow.Modules.Auth.Services;
 using StayFlow.Modules.Booking;
+using StayFlow.Modules.Booking.Contracts;
 using StayFlow.Modules.Booking.Data;
 using StayFlow.Modules.Booking.Domain;
 using StayFlow.Modules.Booking.Services;
@@ -41,8 +43,11 @@ using StayFlow.Modules.Users;
 using StayFlow.Modules.Users.Data;
 using StayFlow.Modules.Users.Services;
 using StayFlow.SharedKernel.Accounts;
+using StayFlow.SharedKernel.Booking;
 using StayFlow.SharedKernel.Idempotency;
 using StayFlow.SharedKernel.Listings;
+using StayFlow.SharedKernel.Messaging;
+using StayFlow.SharedKernel.Observability;
 using StayFlow.SharedKernel.Payments;
 using StayFlow.SharedKernel.Users;
 
@@ -148,14 +153,25 @@ public sealed class StayFlowApiFactory : WebApplicationFactory<Program>
                 options.UseNpgsql(
                     _postgres.ConnectionString,
                     npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", BookingDbContext.SchemaName)));
+            services.Configure<BookingFeeOptions>(opts =>
+            {
+                opts.GuestServiceFeePercent = 12m;
+                opts.HostServiceFeePercent = 3m;
+            });
             services.AddSingleton<IPricingStrategy, EarlyBirdDiscountStrategy>();
             services.AddSingleton<IPricingStrategy, LastMinuteDiscountStrategy>();
             services.AddSingleton<IPricingStrategy, OccupancySurgeStrategy>();
             services.AddSingleton<PricingCalculator>();
             services.AddScoped<IBookingCalendarRepository, BookingCalendarRepository>();
+            services.AddScoped<IBookingRepository, BookingRepository>();
             services.AddScoped<CalendarAndPricingManager>();
-            services.AddScoped<IBookingApi>(sp => sp.GetRequiredService<CalendarAndPricingManager>());
+            services.AddScoped<BookingManager>();
+            services.AddScoped<BookingLifecycleJobs>();
+            services.AddScoped<IBookingApi, BookingFacade>();
+            services.AddScoped<IBookingPaymentSeam>(sp => sp.GetRequiredService<BookingManager>());
             services.AddScoped<IListingBookingInfoProvider, BookingInfoProvider>();
+            services.AddScoped<IConversationThreadResolver, NullConversationThreadResolver>();
+            services.AddSingleton<IBookingMetrics, PrometheusBookingMetrics>();
 
             // Notifications module
             services.AddDbContext<NotificationDbContext>(options => options.UseInMemoryDatabase($"Notifications_{_inMemoryPrefix}"));

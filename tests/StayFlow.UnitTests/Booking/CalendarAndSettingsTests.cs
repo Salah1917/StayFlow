@@ -53,9 +53,9 @@ public sealed class CalendarAndSettingsTests
 
         var lookup = Substitute.For<IListingLookupProvider>();
         lookup.GetByIdAsync(listingId, Arg.Any<CancellationToken>())
-            .Returns(new ListingLookupDto(listingId, hostId, "villa-1", "Africa/Cairo", true, "moderate", 4));
+            .Returns(new ListingLookupDto(listingId, hostId, "Villa One", "villa-1", "Africa/Cairo", true, "moderate", 4));
         lookup.GetBySlugAsync("villa-1", Arg.Any<CancellationToken>())
-            .Returns(new ListingLookupDto(listingId, hostId, "villa-1", "Africa/Cairo", true, "moderate", 4));
+            .Returns(new ListingLookupDto(listingId, hostId, "Villa One", "villa-1", "Africa/Cairo", true, "moderate", 4));
 
         var publisher = Substitute.For<IPublisher>();
         var (manager, db) = CreateManager(lookup, publisher);
