@@ -116,6 +116,10 @@ public sealed class PaymentsManager(
 
         if (!intent.Succeeded || string.IsNullOrWhiteSpace(intent.PaymentIntentId) || string.IsNullOrWhiteSpace(intent.ClientSecret))
         {
+            logger.LogWarning(
+                "Checkout PaymentIntent creation failed for booking {BookingId} (error={ErrorCode})",
+                snapshot.BookingId,
+                intent.ErrorCode ?? "payment_intent_failed");
             return Fail<CheckoutResponse>(
                 intent.ErrorCode ?? "payment_intent_failed",
                 intent.ErrorMessage ?? "Failed to initialize Stripe PaymentIntent.",
@@ -149,6 +153,7 @@ public sealed class PaymentsManager(
     {
         if (await webhookEvents.IsProcessedAsync(eventId, cancellationToken))
         {
+            logger.LogInformation("Skipped duplicate webhook event {EventId} ({EventType})", eventId, eventType);
             return Result<WebhookResult>.Success(new WebhookResult(eventId, Processed: false, Duplicate: true));
         }
 
@@ -156,6 +161,11 @@ public sealed class PaymentsManager(
         var payment = await ResolvePaymentAsync(paymentIntentId, bookingId, cancellationToken);
         if (payment is null)
         {
+            logger.LogWarning(
+                "Webhook event {EventId} ({EventType}) could not resolve matching payment for booking {BookingId}",
+                eventId,
+                eventType,
+                bookingId);
             return Fail<WebhookResult>("payment_not_found", "Matching payment record was not found.", ErrorType.NotFound);
         }
 
@@ -191,6 +201,15 @@ public sealed class PaymentsManager(
                         now),
                     now,
                     cancellationToken);
+
+                logger.LogInformation(
+                    "Webhook {EventId} captured payment {PaymentId} (booking {BookingId}) into {Status} ({Amount} {Currency})",
+                    eventId,
+                    payment.Id,
+                    payment.BookingId,
+                    payment.Status,
+                    payment.GrossAmount,
+                    payment.Currency);
                 break;
             }
 
@@ -486,8 +505,17 @@ public sealed class PaymentsManager(
             await publisher.Publish(
                 new PayoutCompleted(payout.Id, hostId, available, currency, result.ExternalTransferId, now),
                 cancellationToken);
+
+            logger.LogInformation(
+                "Completed payout {PayoutId} for host {HostId} amount {Amount} {Currency} (transfer={ExternalTransferId})",
+                payout.Id,
+                hostId,
+                available,
+                currency,
+                result.ExternalTransferId);
         }
 
+        logger.LogInformation("Weekly payout run finished: {PayoutsCompleted} payout(s) across {HostCount} host(s)", payoutsCompleted, hostIds.Count);
         return payoutsCompleted;
     }
 
@@ -766,6 +794,13 @@ public sealed class PaymentsManager(
         {
             await repository.AddRefundAsync(Refund.CreateFailed(payment.Id, payment.BookingId, clampedRefund, payment.Currency, reason, now), cancellationToken);
             await repository.SaveChangesAsync(cancellationToken);
+            logger.LogError(
+                "Refund failed for payment {PaymentId} (booking {BookingId}) amount {RefundAmount} {Currency}: {Reason}",
+                payment.Id,
+                payment.BookingId,
+                clampedRefund,
+                payment.Currency,
+                reason);
             return;
         }
 
@@ -802,6 +837,14 @@ public sealed class PaymentsManager(
             cancellationToken);
 
         await repository.SaveChangesAsync(cancellationToken);
+        logger.LogInformation(
+            "Refunded {RefundAmount} {Currency} on payment {PaymentId} (booking {BookingId}, status={Status}, refund_ref={ProviderRefundId})",
+            clampedRefund,
+            payment.Currency,
+            payment.Id,
+            payment.BookingId,
+            payment.Status,
+            outcome.ProviderRefundId);
     }
 
     private async Task AppendLedgerIdempotentAsync(

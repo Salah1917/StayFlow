@@ -434,6 +434,7 @@ public sealed class ListingsManager(
                 cancellationToken);
         }
 
+        logger.LogInformation("Host {HostId} soft-deleted listing {ListingId} (wasPublished={WasPublished})", hostId, listing.Id, wasPublished);
         return Result.Success();
     }
 
