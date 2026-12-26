@@ -211,6 +211,12 @@ public sealed class BookingManager(
                 if (overlapping.Count > 0)
                 {
                     metrics.IncrementBookingConflict();
+                    logger.LogWarning(
+                        "Booking conflict detected on pre-check for listing {ListingId} ({CheckIn}..{CheckOut}) by guest {GuestId}",
+                        listing.Id,
+                        request.CheckIn,
+                        request.CheckOut,
+                        guestId);
                     return Fail<BookingResponse>(
                         "dates_unavailable",
                         "The selected dates overlap an existing booking or host block.",
@@ -278,6 +284,10 @@ public sealed class BookingManager(
         var booking = await bookingRepo.FindByIdAsync(notification.BookingId, includeHistory: true, cancellationToken);
         if (booking is null)
         {
+            logger.LogWarning(
+                "PaymentSucceeded {PaymentId} arrived for missing booking {BookingId}",
+                notification.PaymentId,
+                notification.BookingId);
             return Result.Failure(new Error("booking_not_found", "Booking not found.", ErrorType.NotFound));
         }
 
@@ -285,6 +295,11 @@ public sealed class BookingManager(
 
         if (booking.Status == BookingStatus.Confirmed || booking.Status == BookingStatus.InStay || booking.Status == BookingStatus.Completed)
         {
+            logger.LogDebug(
+                "Ignored duplicate PaymentSucceeded {PaymentId} for booking {BookingId} already in status {Status}",
+                notification.PaymentId,
+                booking.Id,
+                booking.Status);
             // Idempotent no-op
             return Result.Success();
         }
@@ -304,6 +319,12 @@ public sealed class BookingManager(
 
             await bookingRepo.SaveChangesAsync(cancellationToken);
             await EnqueueBookingConfirmedOutboxAsync(booking, now, cancellationToken);
+            logger.LogInformation(
+                "Transitioned booking {BookingId} from {FromStatus} to {ToStatus} on PaymentSucceeded {PaymentId}",
+                booking.Id,
+                BookingStatus.PendingPayment,
+                booking.Status,
+                notification.PaymentId);
             return Result.Success();
         }
 
@@ -498,6 +519,13 @@ public sealed class BookingManager(
         }
 
         await bookingRepo.SaveChangesAsync(cancellationToken);
+        logger.LogInformation(
+            "Host {HostId} accepted booking request {BookingId} for listing {ListingId} ({FromStatus} -> {ToStatus})",
+            hostId,
+            booking.Id,
+            booking.ListingId,
+            BookingStatus.Requested,
+            booking.Status);
         return Result<BookingResponse>.Success(MapBooking(booking));
     }
 
@@ -534,6 +562,13 @@ public sealed class BookingManager(
         calendarEntry?.Deactivate();
 
         await bookingRepo.SaveChangesAsync(cancellationToken);
+        logger.LogInformation(
+            "Host {HostId} declined booking request {BookingId} for listing {ListingId} ({FromStatus} -> {ToStatus})",
+            hostId,
+            booking.Id,
+            booking.ListingId,
+            BookingStatus.Requested,
+            booking.Status);
         return Result<BookingResponse>.Success(MapBooking(booking));
     }
 
@@ -884,6 +919,7 @@ public sealed class BookingManager(
                 cancellationToken);
         }
 
+        logger.LogInformation("Expired {ExpiredCount} pending booking hold(s)", expiredList.Count);
         return expiredList.Count;
     }
 
@@ -929,6 +965,7 @@ public sealed class BookingManager(
                 cancellationToken);
         }
 
+        logger.LogInformation("Transitioned {CheckedInCount} confirmed booking(s) to in_stay", transitioned.Count);
         return transitioned.Count;
     }
 
@@ -974,6 +1011,7 @@ public sealed class BookingManager(
                 cancellationToken);
         }
 
+        logger.LogInformation("Transitioned {CompletedCount} in_stay booking(s) to completed", transitioned.Count);
         return transitioned.Count;
     }
 
@@ -1032,6 +1070,11 @@ public sealed class BookingManager(
                     now),
                 cancellationToken);
         }
+
+        logger.LogWarning(
+            "Cancelled {CancelledCount} future booking(s) with full refunds for banned host {HostId}",
+            cancelled.Count,
+            hostId);
     }
 
     // ==================== Helpers ====================

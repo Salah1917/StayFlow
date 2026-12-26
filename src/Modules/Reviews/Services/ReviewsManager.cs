@@ -287,6 +287,11 @@ public sealed class ReviewsManager(
         }
 
         await db.SaveChangesAsync(cancellationToken);
+        logger.LogInformation(
+            "Host {HostId} added response to review {ReviewId} for listing {ListingId}",
+            hostId,
+            review.Id,
+            review.ListingId);
         return Result<ReviewResponse>.Success(MapReview(review));
     }
 
@@ -314,6 +319,7 @@ public sealed class ReviewsManager(
 
         await db.ReviewReports.AddAsync(report, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        logger.LogWarning("User {ReporterId} reported review {ReviewId} (reportId={ReportId})", reporterId, reviewId, report.Id);
         return Result.Success();
     }
 
@@ -421,8 +427,22 @@ public sealed class ReviewsManager(
         Result<T>.Failure(new Error(code, description, type));
 }
 
-public sealed class ReviewsLifecycleJobs(ReviewsManager reviewsManager)
+public sealed class ReviewsLifecycleJobs(
+    ReviewsManager reviewsManager,
+    ILogger<ReviewsLifecycleJobs> logger)
 {
-    public Task PublishExpiredReviewsAsync(CancellationToken cancellationToken = default) =>
-        reviewsManager.PublishExpiredDoubleBlindReviewsAsync(cancellationToken);
+    public async Task PublishExpiredReviewsAsync(CancellationToken cancellationToken = default)
+    {
+        logger.LogInformation("Starting Hangfire job reviews-publish-expired");
+        try
+        {
+            var count = await reviewsManager.PublishExpiredDoubleBlindReviewsAsync(cancellationToken);
+            logger.LogInformation("Completed Hangfire job reviews-publish-expired (published={PublishedCount})", count);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Hangfire job reviews-publish-expired failed");
+            throw;
+        }
+    }
 }

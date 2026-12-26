@@ -31,6 +31,7 @@
     <ProjectReference Include="..\..\src\Modules\Reviews\Reviews.csproj" />
     <ProjectReference Include="..\..\src\Modules\Messaging\Messaging.csproj" />
     <ProjectReference Include="..\..\src\Modules\Analytics\Analytics.csproj" />
+    <ProjectReference Include="..\..\tools\StayFlow.Seeder\StayFlow.Seeder.csproj" />
   </ItemGroup>
 
 </Project>
