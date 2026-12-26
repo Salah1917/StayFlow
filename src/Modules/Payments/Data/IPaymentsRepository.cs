@@ -51,7 +51,6 @@ public sealed class PaymentsRepository(PaymentsDbContext db) : IPaymentsReposito
         CancellationToken cancellationToken = default)
     {
         var openDisputeBookingIds = db.Disputes
-            .AsNoTracking()
             .Where(d => d.Status == DisputeStatus.Open)
             .Select(d => d.BookingId);
 

@@ -39,6 +39,9 @@ using StayFlow.Modules.Media.Services;
 using StayFlow.Modules.Notifications;
 using StayFlow.Modules.Notifications.Data;
 using StayFlow.Modules.Notifications.Services;
+using StayFlow.Modules.Payments;
+using StayFlow.Modules.Payments.Data;
+using StayFlow.Modules.Payments.Services;
 using StayFlow.Modules.Users;
 using StayFlow.Modules.Users.Data;
 using StayFlow.Modules.Users.Services;
@@ -184,6 +187,20 @@ public sealed class StayFlowApiFactory : WebApplicationFactory<Program>
             services.AddScoped<NotificationsManager>();
             services.AddScoped<INotificationsApi>(sp => sp.GetRequiredService<NotificationsManager>());
 
+            // Payments module (InMemory SQL Server stand-in for Testing)
+            services.AddDbContext<PaymentsDbContext>(options => options.UseInMemoryDatabase($"Payments_{_inMemoryPrefix}"));
+            services.Configure<PaymentsOptions>(opts => opts.WebhookSecret = string.Empty);
+            services.AddSingleton<IPaymentGateway, StubPaymentGateway>();
+            services.AddSingleton<IWebhookSignatureVerifier, StubWebhookSignatureVerifier>();
+            services.AddSingleton<IRefundProcessor, StubRefundProcessor>();
+            services.AddScoped<IWebhookEventStore, DbWebhookEventStore>();
+            services.AddScoped<IPaymentsRepository, PaymentsRepository>();
+            services.AddScoped<PaymentsManager>();
+            services.AddScoped<IPaymentsApi>(sp => sp.GetRequiredService<PaymentsManager>());
+            services.AddScoped<PaymentsLifecycleJobs>();
+            services.AddScoped<IHostPayoutMethodReader, UsersHostPayoutMethodReader>();
+            services.AddSingleton<IEscrowMetrics, PrometheusEscrowMetrics>();
+
             // MediatR handlers across all modules + OTP capture
             services.AddMediatR(cfg =>
             {
@@ -193,6 +210,7 @@ public sealed class StayFlowApiFactory : WebApplicationFactory<Program>
                 cfg.RegisterServicesFromAssembly(typeof(NotificationDbContext).Assembly);
                 cfg.RegisterServicesFromAssembly(typeof(ListingsDbContext).Assembly);
                 cfg.RegisterServicesFromAssembly(typeof(BookingDbContext).Assembly);
+                cfg.RegisterServicesFromAssembly(typeof(PaymentsDbContext).Assembly);
             });
             services.AddSingleton(Otps);
             services.AddScoped<INotificationHandler<OtpRequested>, OtpCaptureHandler>();
