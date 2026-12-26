@@ -19,6 +19,15 @@ public sealed record PaymentRefunded(
     string Currency,
     DateTimeOffset OccurredAt) : INotification;
 
+public sealed record PaymentRefundRequested(
+    Guid PaymentId,
+    Guid BookingId,
+    Guid GuestId,
+    long RefundAmount,
+    string Currency,
+    string Reason,
+    DateTimeOffset OccurredAt) : INotification;
+
 public sealed record EscrowReleased(
     Guid PaymentId,
     Guid BookingId,

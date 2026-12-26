@@ -61,17 +61,35 @@ public interface IListingBookingInfoProvider
 public sealed record ListingLookupDto(
     Guid Id,
     Guid HostId,
+    string Title,
     string Slug,
     string TimeZone,
     bool IsPublished,
     string CancellationPolicy,
     int MaxGuests);
 
+public sealed record ListingAccessDetailsDto(
+    Guid ListingId,
+    string Title,
+    string Line1,
+    string City,
+    string Region,
+    string Country,
+    string PostalCode,
+    double Lat,
+    double Lng,
+    string QuietHours,
+    bool SmokingAllowed,
+    bool PetsAllowed,
+    bool PartiesAllowed);
+
 public interface IListingLookupProvider
 {
     Task<ListingLookupDto?> GetByIdAsync(Guid listingId, CancellationToken cancellationToken = default);
 
     Task<ListingLookupDto?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default);
+
+    Task<ListingAccessDetailsDto?> GetAccessDetailsAsync(Guid listingId, CancellationToken cancellationToken = default);
 }
 
 public sealed record ListingRatingSummary(

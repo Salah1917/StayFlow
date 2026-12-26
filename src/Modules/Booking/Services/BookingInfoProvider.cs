@@ -55,4 +55,7 @@ public sealed class DefaultListingLookupStub : IListingLookupProvider
 
     public Task<ListingLookupDto?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default) =>
         Task.FromResult<ListingLookupDto?>(null);
+
+    public Task<ListingAccessDetailsDto?> GetAccessDetailsAsync(Guid listingId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<ListingAccessDetailsDto?>(null);
 }
