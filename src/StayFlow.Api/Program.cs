@@ -48,6 +48,7 @@ using StayFlow.SharedKernel.Idempotency;
 using StayFlow.SharedKernel.Identity;
 using StayFlow.SharedKernel.Listings;
 using StayFlow.SharedKernel.Middleware;
+using StayFlow.SharedKernel.Observability;
 using StayFlow.SharedKernel.Outbox;
 using StayFlow.SharedKernel.Time;
 
@@ -179,6 +180,7 @@ if (!builder.Environment.IsEnvironment("Testing"))
     builder.Services.AddScoped<IUserEmailProvider, UsersEmailProviderAdapter>();
     builder.Services.AddScoped<IListingPhotosProvider, MediaListingPhotosProvider>();
     builder.Services.AddScoped<IHostSummaryProvider, UsersHostSummaryProvider>();
+    builder.Services.AddSingleton<IBookingMetrics, PrometheusBookingMetrics>();
 
     if (!string.IsNullOrWhiteSpace(postgresConnection))
     {
@@ -370,6 +372,18 @@ if (!app.Environment.IsEnvironment("Testing") && app.Configuration.GetValue("Han
         "outbox-dispatch-pending",
         processor => processor.ProcessPendingBatchAsync(CancellationToken.None),
         "*/1 * * * *");
+    recurringJobs?.AddOrUpdate<BookingLifecycleJobs>(
+        "booking-expire-holds",
+        jobs => jobs.ExpireHoldsAsync(CancellationToken.None),
+        "*/1 * * * *");
+    recurringJobs?.AddOrUpdate<BookingLifecycleJobs>(
+        "booking-checkin-transitions",
+        jobs => jobs.ProcessCheckInsAsync(CancellationToken.None),
+        "*/15 * * * *");
+    recurringJobs?.AddOrUpdate<BookingLifecycleJobs>(
+        "booking-checkout-transitions",
+        jobs => jobs.ProcessCheckOutsAsync(CancellationToken.None),
+        "*/15 * * * *");
 }
 
 app.MapGet("/", () => Results.Ok(new { service = "StayFlow API", status = "ok" }));
