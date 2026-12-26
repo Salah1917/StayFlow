@@ -16,6 +16,7 @@
     <ProjectReference Include="..\Modules\Notifications\Notifications.csproj" />
     <ProjectReference Include="..\Modules\Listings\Listings.csproj" />
     <ProjectReference Include="..\Modules\Booking\Booking.csproj" />
+    <ProjectReference Include="..\Modules\Payments\Payments.csproj" />
   </ItemGroup>
 
   <ItemGroup>
