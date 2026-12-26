@@ -1,0 +1,361 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using FluentValidation;
+using Hangfire;
+using Hangfire.PostgreSql;
+using Hangfire.SqlServer;
+using MediatR;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi.Models;
+using Prometheus;
+using Serilog;
+using Serilog.Events;
+using StackExchange.Redis;
+using StayFlow.Api.Infrastructure.Auth;
+using StayFlow.Api.Infrastructure.Exceptions;
+using StayFlow.Api.Infrastructure.Hangfire;
+using StayFlow.Api.Infrastructure.Health;
+using StayFlow.Api.Infrastructure.Idempotency;
+using StayFlow.Api.Infrastructure.Observability;
+using StayFlow.Api.Infrastructure.Outbox;
+using StayFlow.Api.Infrastructure.Persistence;
+using StayFlow.Api.Infrastructure.RateLimiting;
+using StayFlow.SharedKernel.Behaviors;
+using StayFlow.SharedKernel.Correlation;
+using StayFlow.SharedKernel.Idempotency;
+using StayFlow.SharedKernel.Identity;
+using StayFlow.SharedKernel.Middleware;
+using StayFlow.SharedKernel.Outbox;
+using StayFlow.SharedKernel.Time;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Host.UseDefaultServiceProvider(options => options.ValidateScopes = false);
+
+builder.Host.UseSerilog((context, services, configuration) =>
+{
+    configuration
+        .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
+        .MinimumLevel.Override("Microsoft.Hosting.Lifetime", LogEventLevel.Information)
+        .MinimumLevel.Override("System", LogEventLevel.Warning)
+        .Enrich.FromLogContext()
+        .WriteTo.Console(
+            outputTemplate:
+            "[{Timestamp:HH:mm:ss} {Level:u3}] {CorrelationId} {SourceContext} {Message:lj}{NewLine}{Exception}");
+});
+
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddHttpClient();
+
+builder.Services.AddProblemDetails(options =>
+{
+    options.CustomizeProblemDetails = context =>
+    {
+        var traceId = Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
+        context.ProblemDetails.Extensions["trace_id"] = traceId;
+
+        var correlationContext = context.HttpContext.RequestServices.GetService<ICorrelationContext>();
+        if (!string.IsNullOrWhiteSpace(correlationContext?.CorrelationId))
+        {
+            context.ProblemDetails.Extensions["correlation_id"] = correlationContext.CorrelationId;
+        }
+    };
+});
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+
+builder.Services.AddSingleton<IClock, SystemClock>();
+builder.Services.AddSingleton<ICorrelationContext, CorrelationContext>();
+builder.Services.AddSingleton<ICorrelationIdFactory, CorrelationIdFactory>();
+builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
+
+// Outbox services
+builder.Services.Configure<OutboxOptions>(builder.Configuration.GetSection(OutboxOptions.SectionName));
+builder.Services.AddSingleton<IOutboxEventSerializer, SystemTextOutboxEventSerializer>();
+builder.Services.AddScoped<IOutboxStore, EfCoreOutboxStore>();
+builder.Services.AddScoped<IOutboxJobScheduler, HangfireOutboxJobScheduler>();
+builder.Services.AddScoped<OutboxProcessor>();
+
+// Idempotency store
+builder.Services.AddScoped<IIdempotencyStore, EfCoreIdempotencyStore>();
+
+// MediatR & FluentValidation
+builder.Services.AddMediatR(cfg =>
+{
+    cfg.RegisterServicesFromAssembly(typeof(Program).Assembly);
+    cfg.AddOpenBehavior(typeof(TracingMediatRBehavior<,>));
+    cfg.AddOpenBehavior(typeof(ValidationBehavior<,>));
+});
+builder.Services.AddValidatorsFromAssembly(typeof(Program).Assembly);
+
+// Global snake_case JSON & 422 ProblemDetails for invalid request payloads
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
+    options.SerializerOptions.DictionaryKeyPolicy = JsonNamingPolicy.SnakeCaseLower;
+});
+
+builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
+        options.JsonSerializerOptions.DictionaryKeyPolicy = JsonNamingPolicy.SnakeCaseLower;
+    })
+    .ConfigureApiBehaviorOptions(options =>
+    {
+        options.InvalidModelStateResponseFactory = actionContext =>
+        {
+            var errors = actionContext.ModelState
+                .Where(kvp => kvp.Value?.Errors.Count > 0)
+                .ToDictionary(
+                    kvp => JsonNamingPolicy.SnakeCaseLower.ConvertName(kvp.Key),
+                    kvp => kvp.Value!.Errors
+                        .Select(e => string.IsNullOrWhiteSpace(e.ErrorMessage) ? "Invalid value." : e.ErrorMessage)
+                        .ToArray());
+
+            var problem = new ProblemDetails
+            {
+                Status = StatusCodes.Status422UnprocessableEntity,
+                Title = ReasonPhrases.GetReasonPhrase(StatusCodes.Status422UnprocessableEntity),
+                Detail = "One or more validation errors occurred.",
+                Instance = actionContext.HttpContext.Request.Path
+            };
+            problem.Extensions["code"] = "validation_failed";
+            problem.Extensions["errors"] = errors;
+            problem.Extensions["trace_id"] = Activity.Current?.Id ?? actionContext.HttpContext.TraceIdentifier;
+
+            return new UnprocessableEntityObjectResult(problem);
+        };
+    });
+
+var sqlServerConnection = builder.Configuration.GetConnectionString("SqlServer");
+var postgresConnection = builder.Configuration.GetConnectionString("Postgres");
+var redisConnection = builder.Configuration.GetConnectionString("Redis");
+builder.Services.Configure<MinioOptions>(builder.Configuration.GetSection(MinioOptions.SectionName));
+var minioEndpoint = builder.Configuration.GetSection(MinioOptions.SectionName).GetValue<string>(nameof(MinioOptions.Endpoint));
+
+var healthChecks = builder.Services
+    .AddHealthChecks()
+    .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live"]);
+
+var hasRedis = false;
+
+if (!builder.Environment.IsEnvironment("Testing"))
+{
+    if (!string.IsNullOrWhiteSpace(postgresConnection))
+    {
+        builder.Services.AddDbContext<InfraDbContext>(options =>
+            options.UseNpgsql(
+                postgresConnection,
+                npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", InfraDbContext.SchemaName)));
+
+        healthChecks
+            .AddNpgSql(postgresConnection, name: "postgres", tags: ["ready"])
+            .AddCheck("postgis", new PostGisHealthCheck(postgresConnection), tags: ["ready"]);
+    }
+
+    if (!string.IsNullOrWhiteSpace(sqlServerConnection))
+    {
+        healthChecks.AddSqlServer(sqlServerConnection, name: "sqlserver", tags: ["ready"]);
+    }
+
+    if (!string.IsNullOrWhiteSpace(redisConnection))
+    {
+        hasRedis = true;
+        builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
+        {
+            var configOptions = ConfigurationOptions.Parse(redisConnection);
+            configOptions.AbortOnConnectFail = false;
+            return ConnectionMultiplexer.Connect(configOptions);
+        });
+        builder.Services.AddSingleton<IIdempotencyLock, RedisIdempotencyLock>();
+        healthChecks.AddRedis(redisConnection, name: "redis", tags: ["ready"]);
+    }
+    else
+    {
+        builder.Services.AddSingleton<IIdempotencyLock, InMemoryIdempotencyLock>();
+    }
+
+    if (!string.IsNullOrWhiteSpace(minioEndpoint))
+    {
+        healthChecks.AddCheck<MinioHealthCheck>("minio", tags: ["ready"]);
+    }
+
+    builder.Services.AddStayFlowRateLimiting();
+    builder.Services.AddMetrics();
+    builder.Services.AddStayFlowOpenTelemetry(builder.Configuration, hasRedis);
+
+    var hangfireEnabled = builder.Configuration.GetValue("Hangfire:Enabled", true);
+    if (hangfireEnabled)
+    {
+        var hangfireStorage = builder.Configuration.GetValue<string>("Hangfire:Storage") ?? "Postgres";
+        builder.Services.AddHangfire(cfg =>
+        {
+            cfg.SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+                .UseSimpleAssemblyNameTypeSerializer()
+                .UseRecommendedSerializerSettings();
+
+            if (string.Equals(hangfireStorage, "SqlServer", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(sqlServerConnection))
+            {
+                cfg.UseSqlServerStorage(sqlServerConnection, new SqlServerStorageOptions
+                {
+                    SchemaName = "hangfire"
+                });
+            }
+            else if (!string.IsNullOrWhiteSpace(postgresConnection))
+            {
+                cfg.UsePostgreSqlStorage(opts => opts.UseNpgsqlConnection(postgresConnection));
+            }
+            else
+            {
+                cfg.UseInMemoryStorage();
+            }
+        });
+
+        var workerCount = builder.Configuration.GetValue("Hangfire:WorkerCount", 2);
+        builder.Services.AddHangfireServer(options =>
+        {
+            options.WorkerCount = Math.Max(1, workerCount);
+        });
+    }
+
+    var jwt = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
+    if (string.IsNullOrWhiteSpace(jwt.Secret))
+    {
+        throw new InvalidOperationException("Jwt:Secret must be configured.");
+    }
+
+    builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
+    builder.Services
+        .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+        .AddJwtBearer();
+
+    builder.Services
+        .AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+        .Configure<IOptions<JwtOptions>>((bearerOptions, jwtOptions) =>
+        {
+            bearerOptions.MapInboundClaims = false;
+            bearerOptions.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidIssuer = jwtOptions.Value.Issuer,
+                ValidateAudience = true,
+                ValidAudience = jwtOptions.Value.Audience,
+                ValidateIssuerSigningKey = true,
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Value.Secret)),
+                ValidateLifetime = true,
+                ClockSkew = TimeSpan.FromSeconds(30)
+            };
+        });
+}
+else
+{
+    builder.Services.AddSingleton<IIdempotencyLock, InMemoryIdempotencyLock>();
+    builder.Services.AddHangfire(cfg => cfg.UseInMemoryStorage());
+}
+
+builder.Services.AddStayFlowAuthorization();
+
+if (builder.Environment.IsDevelopment())
+{
+    builder.Services.AddSwaggerGen(c =>
+    {
+        c.SwaggerDoc("v1", new OpenApiInfo { Title = "StayFlow API", Version = "v1" });
+
+        var xmlPath = Path.Combine(AppContext.BaseDirectory, "StayFlow.Api.xml");
+        if (File.Exists(xmlPath))
+        {
+            c.IncludeXmlComments(xmlPath, includeControllerXmlComments: true);
+        }
+
+        c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+        {
+            Description = "JWT Authorization header using the Bearer scheme. Example: \"Authorization: Bearer {token}\"",
+            Name = "Authorization",
+            In = ParameterLocation.Header,
+            Type = SecuritySchemeType.Http,
+            Scheme = "bearer",
+            BearerFormat = "JWT"
+        });
+
+        c.AddSecurityRequirement(new OpenApiSecurityRequirement
+        {
+            {
+                new OpenApiSecurityScheme
+                {
+                    Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
+                },
+                Array.Empty<string>()
+            }
+        });
+    });
+}
+
+var app = builder.Build();
+
+app.UseExceptionHandler();
+app.UseMiddleware<CorrelationIdMiddleware>();
+app.UseStatusCodePages();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseMiddleware<IdempotencyMiddleware>();
+
+if (!app.Environment.IsEnvironment("Testing"))
+{
+    app.UseRateLimiter();
+    app.UseHttpMetrics();
+}
+
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI(c =>
+    {
+        c.SwaggerEndpoint("/swagger/v1/swagger.json", "StayFlow API V1");
+        c.RoutePrefix = "swagger";
+    });
+}
+
+app.MapControllers();
+
+if (!app.Environment.IsEnvironment("Testing") && app.Configuration.GetValue("Hangfire:Enabled", true))
+{
+    app.MapHangfireDashboard("/hangfire", new DashboardOptions
+    {
+        Authorization = [new HangfireDashboardAuthorizationFilter()]
+    });
+
+    using var scope = app.Services.CreateScope();
+    var recurringJobs = scope.ServiceProvider.GetService<IRecurringJobManager>();
+    recurringJobs?.AddOrUpdate<OutboxProcessor>(
+        "outbox-dispatch-pending",
+        processor => processor.ProcessPendingBatchAsync(CancellationToken.None),
+        "*/1 * * * *");
+}
+
+app.MapGet("/", () => Results.Ok(new { service = "StayFlow API", status = "ok" }));
+app.MapHealthChecks("/health", new HealthCheckOptions
+{
+    Predicate = registration => registration.Tags.Contains("live")
+});
+app.MapHealthChecks("/ready", new HealthCheckOptions
+{
+    Predicate = registration => registration.Tags.Contains("ready")
+});
+
+if (!app.Environment.IsEnvironment("Testing"))
+{
+    app.MapMetrics();
+}
+
+app.Run();
+
+public partial class Program;
