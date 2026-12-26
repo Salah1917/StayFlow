@@ -1,8 +1,14 @@
 using MediatR;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR.StackExchangeRedis;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
+using StackExchange.Redis;
+using StayFlow.Modules.Messaging;
 using StayFlow.Modules.Messaging.Contracts;
 using StayFlow.Modules.Messaging.Data;
 using StayFlow.Modules.Messaging.Hubs;
@@ -109,6 +115,49 @@ public sealed class MessagingModuleTests
         // After 11 seconds window slides and allows again
         clock.UtcNow.Returns(BaseNow.AddSeconds(11));
         Assert.True(limiter.TryAcquire(userId));
+    }
+
+    [Fact]
+    public void AddMessagingModule_with_empty_redis_connection_uses_in_memory_signalr()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Redis"] = string.Empty
+            })
+            .Build();
+
+        services.AddMessagingModule(config);
+
+        using var provider = services.BuildServiceProvider();
+        var lifetimeManager = provider.GetRequiredService<HubLifetimeManager<ChatHub>>();
+        Assert.IsType<DefaultHubLifetimeManager<ChatHub>>(lifetimeManager);
+    }
+
+    [Fact]
+    public void AddMessagingModule_with_redis_connection_sets_abort_on_connect_fail_false()
+    {
+        var services = new ServiceCollection();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Redis"] = "localhost:6379"
+            })
+            .Build();
+
+        services.AddMessagingModule(config);
+
+        using var provider = services.BuildServiceProvider();
+        var redisOptions = provider.GetRequiredService<IOptions<RedisOptions>>().Value;
+        Assert.False(redisOptions.Configuration.AbortOnConnectFail);
+        Assert.Equal(RedisChannel.Literal("stayflow:signalr:"), redisOptions.Configuration.ChannelPrefix);
+
+        var descriptor = services.SingleOrDefault(d =>
+            d.ServiceType == typeof(HubLifetimeManager<>) &&
+            d.ImplementationType == typeof(RedisHubLifetimeManager<>));
+        Assert.NotNull(descriptor);
     }
 
     private static (MessagingManager Manager, MessagingDbContext Db, IPublisher Publisher, IClock Clock) CreateManager(
