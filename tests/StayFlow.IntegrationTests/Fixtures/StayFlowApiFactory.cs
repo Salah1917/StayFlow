@@ -4,6 +4,7 @@ using System.Text.Encodings.Web;
 using MediatR;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -14,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using StayFlow.Api.Infrastructure.Listings;
 using StayFlow.Api.Infrastructure.Notifications;
 using StayFlow.Api.Infrastructure.Persistence;
 using StayFlow.Modules.Auth;
@@ -21,6 +23,14 @@ using StayFlow.Modules.Auth.Data;
 using StayFlow.Modules.Auth.Events;
 using StayFlow.Modules.Auth.Security;
 using StayFlow.Modules.Auth.Services;
+using StayFlow.Modules.Booking;
+using StayFlow.Modules.Booking.Data;
+using StayFlow.Modules.Booking.Domain;
+using StayFlow.Modules.Booking.Services;
+using StayFlow.Modules.Listings;
+using StayFlow.Modules.Listings.Authorization;
+using StayFlow.Modules.Listings.Data;
+using StayFlow.Modules.Listings.Services;
 using StayFlow.Modules.Media;
 using StayFlow.Modules.Media.Data;
 using StayFlow.Modules.Media.Services;
@@ -108,10 +118,44 @@ public sealed class StayFlowApiFactory : WebApplicationFactory<Program>
             services.AddSingleton<IObjectStorage, InMemoryObjectStorage>();
             services.AddSingleton<IFileValidator, FileValidator>();
             services.AddSingleton<IImageProcessor, SkiaImageProcessor>();
-            services.AddScoped<IListingMediaGuard, PermissiveListingMediaGuard>();
             services.AddScoped<IMediaRepository, MediaRepository>();
             services.AddScoped<MediaManager>();
             services.AddScoped<IMediaApi>(sp => sp.GetRequiredService<MediaManager>());
+
+            // Listings & Booking modules (real PostgreSQL + PostGIS Testcontainer)
+            services.AddDbContext<ListingsDbContext>(options =>
+                options.UseNpgsql(
+                    _postgres.ConnectionString,
+                    npgsql =>
+                    {
+                        npgsql.UseNetTopologySuite();
+                        npgsql.MigrationsHistoryTable("__EFMigrationsHistory", ListingsDbContext.SchemaName);
+                    }));
+            services.AddSingleton<AmenitiesCache>();
+            services.AddSingleton<PublicListingCache>();
+            services.AddSingleton<IAuthorizationHandler, ListingOwnerAuthorizationHandler>();
+            services.AddScoped<IListingsRepository, ListingsRepository>();
+            services.AddScoped<ListingsManager>();
+            services.AddScoped<IListingsApi>(sp => sp.GetRequiredService<ListingsManager>());
+            services.AddScoped<IListingLookupProvider, ListingsLookupProvider>();
+            services.AddScoped<IListingMediaGuard, ListingsMediaGuard>();
+            services.AddScoped<IHostListingsProvider, ListingsHostListingsProvider>();
+            services.AddScoped<IListingPhotosProvider, MediaListingPhotosProvider>();
+            services.AddScoped<IHostSummaryProvider, UsersHostSummaryProvider>();
+            services.AddScoped<IListingRatingsProvider, NullListingRatingsProvider>();
+
+            services.AddDbContext<BookingDbContext>(options =>
+                options.UseNpgsql(
+                    _postgres.ConnectionString,
+                    npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", BookingDbContext.SchemaName)));
+            services.AddSingleton<IPricingStrategy, EarlyBirdDiscountStrategy>();
+            services.AddSingleton<IPricingStrategy, LastMinuteDiscountStrategy>();
+            services.AddSingleton<IPricingStrategy, OccupancySurgeStrategy>();
+            services.AddSingleton<PricingCalculator>();
+            services.AddScoped<IBookingCalendarRepository, BookingCalendarRepository>();
+            services.AddScoped<CalendarAndPricingManager>();
+            services.AddScoped<IBookingApi>(sp => sp.GetRequiredService<CalendarAndPricingManager>());
+            services.AddScoped<IListingBookingInfoProvider, BookingInfoProvider>();
 
             // Notifications module
             services.AddDbContext<NotificationDbContext>(options => options.UseInMemoryDatabase($"Notifications_{_inMemoryPrefix}"));
@@ -124,13 +168,15 @@ public sealed class StayFlowApiFactory : WebApplicationFactory<Program>
             services.AddScoped<NotificationsManager>();
             services.AddScoped<INotificationsApi>(sp => sp.GetRequiredService<NotificationsManager>());
 
-            // MediatR handlers across all 4 modules + OTP capture
+            // MediatR handlers across all modules + OTP capture
             services.AddMediatR(cfg =>
             {
                 cfg.RegisterServicesFromAssembly(typeof(AuthDbContext).Assembly);
                 cfg.RegisterServicesFromAssembly(typeof(UsersDbContext).Assembly);
                 cfg.RegisterServicesFromAssembly(typeof(MediaDbContext).Assembly);
                 cfg.RegisterServicesFromAssembly(typeof(NotificationDbContext).Assembly);
+                cfg.RegisterServicesFromAssembly(typeof(ListingsDbContext).Assembly);
+                cfg.RegisterServicesFromAssembly(typeof(BookingDbContext).Assembly);
             });
             services.AddSingleton(Otps);
             services.AddScoped<INotificationHandler<OtpRequested>, OtpCaptureHandler>();
