@@ -24,10 +24,19 @@ using StayFlow.Api.Infrastructure.Exceptions;
 using StayFlow.Api.Infrastructure.Hangfire;
 using StayFlow.Api.Infrastructure.Health;
 using StayFlow.Api.Infrastructure.Idempotency;
+using StayFlow.Api.Infrastructure.Notifications;
 using StayFlow.Api.Infrastructure.Observability;
 using StayFlow.Api.Infrastructure.Outbox;
 using StayFlow.Api.Infrastructure.Persistence;
 using StayFlow.Api.Infrastructure.RateLimiting;
+using StayFlow.Modules.Auth;
+using StayFlow.Modules.Auth.Services;
+using StayFlow.Modules.Media;
+using StayFlow.Modules.Media.Services;
+using StayFlow.Modules.Notifications;
+using StayFlow.Modules.Notifications.Services;
+using StayFlow.Modules.Users;
+using StayFlow.Modules.Users.Services;
 using StayFlow.SharedKernel.Behaviors;
 using StayFlow.SharedKernel.Correlation;
 using StayFlow.SharedKernel.Idempotency;
@@ -103,6 +112,10 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 });
 
 builder.Services.AddControllers()
+    .AddApplicationPart(typeof(AuthManager).Assembly)
+    .AddApplicationPart(typeof(UsersManager).Assembly)
+    .AddApplicationPart(typeof(MediaManager).Assembly)
+    .AddApplicationPart(typeof(NotificationsManager).Assembly)
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
@@ -149,6 +162,12 @@ var hasRedis = false;
 
 if (!builder.Environment.IsEnvironment("Testing"))
 {
+    builder.Services.AddAuthModule(builder.Configuration);
+    builder.Services.AddUsersModule(builder.Configuration);
+    builder.Services.AddMediaModule(builder.Configuration);
+    builder.Services.AddNotificationsModule(builder.Configuration);
+    builder.Services.AddScoped<IUserEmailProvider, UsersEmailProviderAdapter>();
+
     if (!string.IsNullOrWhiteSpace(postgresConnection))
     {
         builder.Services.AddDbContext<InfraDbContext>(options =>
