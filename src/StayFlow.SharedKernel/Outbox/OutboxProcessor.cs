@@ -47,15 +47,21 @@ public sealed class OutboxProcessor
         var batchSize = Math.Max(1, _options.Value.BatchSize);
         var messages = await _store.GetPendingBatchAsync(batchSize, _clock.UtcNow, cancellationToken);
 
+        if (messages.Count == 0)
+        {
+            _logger.LogDebug("Outbox batch scan found no pending messages");
+            return;
+        }
+
+        _logger.LogInformation("Starting outbox batch processing for {BatchCount} pending message(s)", messages.Count);
+
         foreach (var message in messages)
         {
             await ProcessMessageEntityAsync(message, cancellationToken);
         }
 
-        if (messages.Count > 0)
-        {
-            await _store.SaveChangesAsync(cancellationToken);
-        }
+        await _store.SaveChangesAsync(cancellationToken);
+        _logger.LogInformation("Completed outbox batch processing for {BatchCount} message(s)", messages.Count);
     }
 
     public async Task ProcessMessageAsync(Guid outboxMessageId, CancellationToken cancellationToken = default)

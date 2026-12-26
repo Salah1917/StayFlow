@@ -56,6 +56,12 @@ public sealed class MessagingManager(
             conversation = Conversation.Create(listing.Id, guestId, listing.HostId, now);
             await db.Conversations.AddAsync(conversation, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
+            logger.LogInformation(
+                "Created conversation {ConversationId} for listing {ListingId} (guest={GuestId}, host={HostId})",
+                conversation.Id,
+                listing.Id,
+                guestId,
+                listing.HostId);
         }
 
         var sendResult = await SendMessageCoreAsync(
@@ -223,6 +229,11 @@ public sealed class MessagingManager(
             read_at = now
         }, cancellationToken);
 
+        logger.LogInformation(
+            "Marked {MarkedCount} message(s) read in conversation {ConversationId} by user {UserId}",
+            unread.Count,
+            conversationId,
+            readerId);
         return Result<int>.Success(unread.Count);
     }
 
@@ -292,6 +303,10 @@ public sealed class MessagingManager(
 
         if (!rateLimiter.TryAcquire(senderId))
         {
+            logger.LogWarning(
+                "Chat rate limit exceeded for sender {UserId} in conversation {ConversationId}",
+                senderId,
+                conv.Id);
             return Fail<ChatMessageResponse>(
                 "rate_limit_exceeded",
                 "Too many messages sent. Maximum 20 messages per 10 seconds.",

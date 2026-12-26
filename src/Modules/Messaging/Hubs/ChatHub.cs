@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Logging;
 using StayFlow.Modules.Messaging.Contracts;
 using StayFlow.SharedKernel.Observability;
 
@@ -9,7 +10,8 @@ namespace StayFlow.Modules.Messaging.Hubs;
 [Authorize]
 public sealed class ChatHub(
     IMessagingApi messaging,
-    ISignalRMetrics metrics) : Hub
+    ISignalRMetrics metrics,
+    ILogger<ChatHub> logger) : Hub
 {
     public static string UserGroup(Guid userId) => $"user:{userId:D}";
 
@@ -19,6 +21,7 @@ public sealed class ChatHub(
         if (TryGetUserId(out var userId))
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, UserGroup(userId));
+            logger.LogInformation("SignalR ChatHub connected for user {UserId} (connection={ConnectionId})", userId, Context.ConnectionId);
         }
 
         await base.OnConnectedAsync();
@@ -27,6 +30,16 @@ public sealed class ChatHub(
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         metrics.ConnectionClosed();
+        var userId = TryGetUserId(out var id) ? id : Guid.Empty;
+        if (exception is not null)
+        {
+            logger.LogWarning(exception, "SignalR ChatHub disconnected with error for user {UserId} (connection={ConnectionId})", userId, Context.ConnectionId);
+        }
+        else
+        {
+            logger.LogInformation("SignalR ChatHub disconnected for user {UserId} (connection={ConnectionId})", userId, Context.ConnectionId);
+        }
+
         await base.OnDisconnectedAsync(exception);
     }
 
@@ -39,6 +52,11 @@ public sealed class ChatHub(
         var result = await messaging.SendMessageAsync(conversationId, senderId, text, clientMessageId, Context.ConnectionAborted);
         if (!result.IsSuccess)
         {
+            logger.LogWarning(
+                "ChatHub SendMessage rejected for user {UserId} in conversation {ConversationId}: {ErrorCode}",
+                senderId,
+                conversationId,
+                result.Error!.Code);
             throw new HubException($"{result.Error!.Code}: {result.Error.Description}");
         }
 
@@ -51,6 +69,11 @@ public sealed class ChatHub(
         var result = await messaging.MarkReadAsync(conversationId, readerId, lastMessageId, Context.ConnectionAborted);
         if (!result.IsSuccess)
         {
+            logger.LogWarning(
+                "ChatHub MarkRead rejected for user {UserId} in conversation {ConversationId}: {ErrorCode}",
+                readerId,
+                conversationId,
+                result.Error!.Code);
             throw new HubException($"{result.Error!.Code}: {result.Error.Description}");
         }
     }
@@ -62,6 +85,7 @@ public sealed class ChatHub(
         var conv = convs.Value.FirstOrDefault(c => c.Id == conversationId);
         if (conv is null)
         {
+            logger.LogWarning("ChatHub Typing rejected for non-participant user {UserId} on conversation {ConversationId}", userId, conversationId);
             throw new HubException("forbidden: Not a participant of this conversation.");
         }
 
