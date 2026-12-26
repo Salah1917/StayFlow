@@ -105,11 +105,8 @@ public sealed class UsersManager(
         }
 
         var hostProfile = await repository.FindHostProfileAsync(userId, cancellationToken);
-        if (hostProfile is null)
-        {
-            hostProfile = HostProfile.Create(userId, clock.UtcNow);
-            await repository.AddAsync(hostProfile, cancellationToken);
-        }
+        var isNew = hostProfile is null;
+        hostProfile ??= HostProfile.Create(userId, clock.UtcNow);
 
         try
         {
@@ -124,6 +121,11 @@ public sealed class UsersManager(
         catch (DomainException ex)
         {
             return Fail<HostProfileDetailsResponse>("validation_failed", ex.Message, ErrorType.Validation);
+        }
+
+        if (isNew)
+        {
+            await repository.AddAsync(hostProfile, cancellationToken);
         }
 
         await repository.SaveChangesAsync(cancellationToken);
@@ -150,11 +152,8 @@ public sealed class UsersManager(
         }
 
         var hostProfile = await repository.FindHostProfileAsync(userId, cancellationToken);
-        if (hostProfile is null)
-        {
-            hostProfile = HostProfile.Create(userId, clock.UtcNow);
-            await repository.AddAsync(hostProfile, cancellationToken);
-        }
+        var isNew = hostProfile is null;
+        hostProfile ??= HostProfile.Create(userId, clock.UtcNow);
 
         try
         {
@@ -163,6 +162,11 @@ public sealed class UsersManager(
         catch (DomainException ex)
         {
             return Fail<PayoutMethodResponse>("validation_failed", ex.Message, ErrorType.Validation);
+        }
+
+        if (isNew)
+        {
+            await repository.AddAsync(hostProfile, cancellationToken);
         }
 
         await repository.SaveChangesAsync(cancellationToken);

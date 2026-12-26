@@ -1,22 +1,50 @@
 using System.Security.Claims;
+using System.Text;
 using System.Text.Encodings.Web;
+using MediatR;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
+using StayFlow.Api.Infrastructure.Notifications;
 using StayFlow.Api.Infrastructure.Persistence;
+using StayFlow.Modules.Auth;
+using StayFlow.Modules.Auth.Data;
+using StayFlow.Modules.Auth.Events;
+using StayFlow.Modules.Auth.Security;
+using StayFlow.Modules.Auth.Services;
+using StayFlow.Modules.Media;
+using StayFlow.Modules.Media.Data;
+using StayFlow.Modules.Media.Services;
+using StayFlow.Modules.Notifications;
+using StayFlow.Modules.Notifications.Data;
+using StayFlow.Modules.Notifications.Services;
+using StayFlow.Modules.Users;
+using StayFlow.Modules.Users.Data;
+using StayFlow.Modules.Users.Services;
+using StayFlow.SharedKernel.Accounts;
 using StayFlow.SharedKernel.Idempotency;
+using StayFlow.SharedKernel.Listings;
+using StayFlow.SharedKernel.Payments;
+using StayFlow.SharedKernel.Users;
 
 namespace StayFlow.IntegrationTests.Fixtures;
 
 public sealed class StayFlowApiFactory : WebApplicationFactory<Program>
 {
+    private const string TestJwtSecret = "integration-test-super-secret-signing-key-32-bytes";
     private readonly PostgresContainerFixture _postgres;
+    private readonly string _inMemoryPrefix = Guid.NewGuid().ToString("N");
+
+    public OtpCapture Otps { get; } = new();
 
     public StayFlowApiFactory(PostgresContainerFixture postgres)
     {
@@ -27,6 +55,18 @@ public sealed class StayFlowApiFactory : WebApplicationFactory<Program>
     {
         builder.UseEnvironment("Testing");
 
+        builder.ConfigureAppConfiguration((_, config) =>
+        {
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Secret"] = TestJwtSecret,
+                ["Jwt:Issuer"] = "StayFlow",
+                ["Jwt:Audience"] = "StayFlow",
+                ["Jwt:AccessTokenExpiryMinutes"] = "15",
+                ["Jwt:RefreshTokenExpiryDays"] = "7"
+            });
+        });
+
         builder.ConfigureTestServices(services =>
         {
             services.AddDbContext<InfraDbContext>(options =>
@@ -34,10 +74,95 @@ public sealed class StayFlowApiFactory : WebApplicationFactory<Program>
                     _postgres.ConnectionString,
                     npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", InfraDbContext.SchemaName)));
 
+            // Auth module (InMemory SQL Server stand-in for Testing)
+            services.AddDbContext<AuthDbContext>(options => options.UseInMemoryDatabase($"Auth_{_inMemoryPrefix}"));
+            services.Configure<AuthJwtOptions>(opts =>
+            {
+                opts.Secret = TestJwtSecret;
+                opts.Issuer = "StayFlow";
+                opts.Audience = "StayFlow";
+                opts.AccessTokenExpiryMinutes = 15;
+                opts.RefreshTokenExpiryDays = 7;
+            });
+            services.AddSingleton<TokenHasher>();
+            services.AddSingleton<AccessTokenService>();
+            services.AddScoped<AuthManager>();
+            services.AddScoped<IAuthApi>(sp => sp.GetRequiredService<AuthManager>());
+            services.AddScoped<IUserAccountManager, AuthAccountManager>();
+
+            // Users module
+            services.AddDbContext<UsersDbContext>(options => options.UseInMemoryDatabase($"Users_{_inMemoryPrefix}"));
+            services.AddMemoryCache();
+            services.AddSingleton<UserMeCache>();
+            services.AddSingleton<HostProfileCache>();
+            services.AddScoped<IUsersRepository, UsersRepository>();
+            services.AddScoped<UsersManager>();
+            services.AddScoped<IUsersApi>(sp => sp.GetRequiredService<UsersManager>());
+            services.AddScoped<IUserProfileSnapshotProvider, UsersProfileSnapshotProvider>();
+            services.AddScoped<IHostListingsProvider, NullHostListingsProvider>();
+            services.AddScoped<IHostResponseStatsProvider, NullHostResponseStatsProvider>();
+            services.AddScoped<IPayoutProvider, FakePayoutProvider>();
+
+            // Media module
+            services.AddDbContext<MediaDbContext>(options => options.UseInMemoryDatabase($"Media_{_inMemoryPrefix}"));
+            services.AddSingleton<IObjectStorage, InMemoryObjectStorage>();
+            services.AddSingleton<IFileValidator, FileValidator>();
+            services.AddSingleton<IImageProcessor, SkiaImageProcessor>();
+            services.AddScoped<IListingMediaGuard, PermissiveListingMediaGuard>();
+            services.AddScoped<IMediaRepository, MediaRepository>();
+            services.AddScoped<MediaManager>();
+            services.AddScoped<IMediaApi>(sp => sp.GetRequiredService<MediaManager>());
+
+            // Notifications module
+            services.AddDbContext<NotificationDbContext>(options => options.UseInMemoryDatabase($"Notifications_{_inMemoryPrefix}"));
+            services.AddSingleton<IEmailSender, InMemoryEmailSender>();
+            services.AddSingleton<INotificationQueue, InMemoryNotificationQueue>();
+            services.AddSingleton<INotificationDeliveryLog, InMemoryNotificationDeliveryLog>();
+            services.AddScoped<IUserEmailProvider, UsersEmailProviderAdapter>();
+            services.AddSingleton<IRealtimeNotificationPusher, NoOpRealtimeNotificationPusher>();
+            services.AddScoped<INotificationRepository, NotificationRepository>();
+            services.AddScoped<NotificationsManager>();
+            services.AddScoped<INotificationsApi>(sp => sp.GetRequiredService<NotificationsManager>());
+
+            // MediatR handlers across all 4 modules + OTP capture
+            services.AddMediatR(cfg =>
+            {
+                cfg.RegisterServicesFromAssembly(typeof(AuthDbContext).Assembly);
+                cfg.RegisterServicesFromAssembly(typeof(UsersDbContext).Assembly);
+                cfg.RegisterServicesFromAssembly(typeof(MediaDbContext).Assembly);
+                cfg.RegisterServicesFromAssembly(typeof(NotificationDbContext).Assembly);
+            });
+            services.AddSingleton(Otps);
+            services.AddScoped<INotificationHandler<OtpRequested>, OtpCaptureHandler>();
+
+            // Hybrid authentication: Bearer JWT when Authorization header is present, else TestAuth headers
             services.AddAuthentication(options =>
                 {
-                    options.DefaultAuthenticateScheme = TestAuthHandler.SchemeName;
-                    options.DefaultChallengeScheme = TestAuthHandler.SchemeName;
+                    options.DefaultScheme = "TestOrJwt";
+                    options.DefaultAuthenticateScheme = "TestOrJwt";
+                    options.DefaultChallengeScheme = "TestOrJwt";
+                })
+                .AddPolicyScheme("TestOrJwt", "Test or JWT", options =>
+                {
+                    options.ForwardDefaultSelector = context =>
+                        context.Request.Headers.ContainsKey("Authorization")
+                            ? JwtBearerDefaults.AuthenticationScheme
+                            : TestAuthHandler.SchemeName;
+                })
+                .AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, bearerOptions =>
+                {
+                    bearerOptions.MapInboundClaims = false;
+                    bearerOptions.TokenValidationParameters = new TokenValidationParameters
+                    {
+                        ValidateIssuer = true,
+                        ValidIssuer = "StayFlow",
+                        ValidateAudience = true,
+                        ValidAudience = "StayFlow",
+                        ValidateIssuerSigningKey = true,
+                        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(TestJwtSecret)),
+                        ValidateLifetime = true,
+                        ClockSkew = TimeSpan.FromSeconds(30)
+                    };
                 })
                 .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
                     TestAuthHandler.SchemeName,
@@ -46,6 +171,28 @@ public sealed class StayFlowApiFactory : WebApplicationFactory<Program>
             services.AddControllers()
                 .AddApplicationPart(typeof(TestIdempotentController).Assembly);
         });
+    }
+}
+
+public sealed record CapturedOtp(string Email, string Code);
+
+public sealed class OtpCapture
+{
+    private readonly List<CapturedOtp> _codes = [];
+
+    public void Add(string email, string code) => _codes.Add(new CapturedOtp(email, code));
+
+    public string LatestFor(string email) =>
+        _codes.LastOrDefault(c => string.Equals(c.Email, email, StringComparison.OrdinalIgnoreCase))?.Code
+        ?? throw new InvalidOperationException($"No OTP captured for {email}.");
+}
+
+public sealed class OtpCaptureHandler(OtpCapture capture) : INotificationHandler<OtpRequested>
+{
+    public Task Handle(OtpRequested notification, CancellationToken cancellationToken)
+    {
+        capture.Add(notification.Email, notification.OtpCode);
+        return Task.CompletedTask;
     }
 }
 
